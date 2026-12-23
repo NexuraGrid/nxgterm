@@ -197,7 +197,7 @@ inactive_dim = 0.25
 # pageup, pagedown, up, down, left, right, plus, minus, equal.
 #
 # Actions: zoom_in, zoom_out, reset_zoom, scroll_page_up, scroll_page_down,
-# scroll_to_top, scroll_to_bottom, new_tab, close_tab, next_tab, previous_tab,
+# scroll_to_top, scroll_to_bottom, search, new_tab, close_tab, next_tab, previous_tab,
 # goto_tab_1 to goto_tab_9, split_right, split_down, focus_pane_left,
 # focus_pane_right, focus_pane_up, focus_pane_down, resize_pane_left,
 # resize_pane_right, resize_pane_up, resize_pane_down, close_pane, zoom_pane,
@@ -211,7 +211,7 @@ inactive_dim = 0.25
 # The defaults (on macOS the zoom chords use cmd instead of ctrl, copy and
 # paste are cmd+c and cmd+v, and the pane focus and resize chords use cmd
 # instead of ctrl, because ctrl+arrows belong to Mission Control; select_all
-# is cmd+a). On Linux
+# is cmd+a and search is cmd+f). On Linux
 # desktops (KDE, GNOME) ctrl+alt+arrows may switch workspaces: rebind the
 # focus_pane_* chords or free them with "none":
 # "ctrl+equal" = "zoom_in"
@@ -252,6 +252,7 @@ inactive_dim = 0.25
 # "ctrl+shift+v" = "paste"
 # "shift+insert" = "paste"
 # "ctrl+shift+a" = "select_all"
+# "ctrl+shift+f" = "search"
 #
 # Examples:
 # "ctrl+shift+r" = "reload_config"

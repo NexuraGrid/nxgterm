@@ -22,6 +22,7 @@ mod keys;
 mod mouse;
 mod panes;
 mod reload;
+mod search;
 mod sync;
 mod tab;
 mod tab_bar;

@@ -245,7 +245,7 @@ fn word_end(lines: &impl Lines, mut point: Point) -> Point {
 }
 
 /// The first line of the logical (unwrapped) line holding `line`.
-fn logical_first(lines: &impl Lines, mut line: u64) -> u64 {
+pub(crate) fn logical_first(lines: &impl Lines, mut line: u64) -> u64 {
     while let Some(prev) = line.checked_sub(1) {
         if !lines.line(prev).is_some_and(wraps) {
             break;
@@ -256,7 +256,7 @@ fn logical_first(lines: &impl Lines, mut line: u64) -> u64 {
 }
 
 /// The last line of the logical line holding `line`.
-fn logical_last(lines: &impl Lines, mut line: u64) -> u64 {
+pub(crate) fn logical_last(lines: &impl Lines, mut line: u64) -> u64 {
     while lines.line(line).is_some_and(wraps) && lines.line(line + 1).is_some() {
         line += 1;
     }

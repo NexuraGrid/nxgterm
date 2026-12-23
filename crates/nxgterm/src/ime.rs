@@ -55,7 +55,7 @@ impl Preedit {
 }
 
 /// Width in cells of `text`, as a terminal lays it out.
-fn width_of(text: &str) -> u16 {
+pub fn width_of(text: &str) -> u16 {
     if text.is_empty() {
         return 0;
     }

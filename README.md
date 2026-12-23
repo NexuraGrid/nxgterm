@@ -427,6 +427,7 @@ the defaults are used instead.
 | `Ctrl+Shift+C` (`Cmd+C` on macOS) | `copy`: the selection to the clipboard |
 | `Ctrl+Shift+V` (`Cmd+V` on macOS), `Shift+Insert` | `paste`: the clipboard into the shell |
 | `Ctrl+Shift+A` (`Cmd+A` on macOS) | `select_all`: the whole history and screen |
+| `Ctrl+Shift+F` (`Cmd+F` on macOS) | `search`: find text in the history |
 | (unbound) | `copy_scrollback`: the whole history and screen to the clipboard, keeping the selection |
 | (unbound) | `reload_config`, `equalize_panes` |
 
@@ -439,6 +440,24 @@ with `+` in any order and case, where the key is a character, `f1`-`f24`,
 `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `plus`, `minus`
 or `equal`. Map a default chord to `"none"` to unbind it. Invalid chords and
 unknown actions are reported like any other config error.
+
+### Search
+
+`Ctrl+Shift+F` (`Cmd+F` on macOS) opens a search bar at the top right of the
+focused pane. Typing goes to the nearest match above and shows its position
+(`3/17`); the other matches in view are underlined. Case is ignored unless
+the text has an uppercase letter, and matches run through wrapped lines.
+
+| Key | Action |
+|---|---|
+| `Enter`, `Up` | Older match |
+| `Shift+Enter`, `Down` | Newer match |
+| `Escape`, `Ctrl+Shift+F` | Close, staying where the search went |
+
+The match is a normal selection, so `Ctrl+Shift+C` copies it, also after
+closing. `Ctrl+Shift+V` pastes into the search. New output does not move the
+view while the search is open. In full-screen programs (the alternate
+screen) only the screen is searched.
 
 ### Selection, copy and paste
 

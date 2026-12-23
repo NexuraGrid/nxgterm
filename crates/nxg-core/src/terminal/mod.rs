@@ -18,6 +18,7 @@ mod osc52;
 mod resize;
 mod screen;
 mod scrollback;
+mod search;
 mod selection;
 #[cfg(test)]
 mod testing;

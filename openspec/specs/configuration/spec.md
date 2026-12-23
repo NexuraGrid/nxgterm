@@ -329,7 +329,7 @@ Actions MUST have stable snake_case names: `zoom_in`, `zoom_out`,
 `reset_zoom`, `scroll_page_up`, `scroll_page_down`, `scroll_to_top`,
 `scroll_to_bottom`, `new_tab`, `close_tab`, `next_tab`, `previous_tab`,
 `goto_tab_1`..`goto_tab_9`, `command_palette`, `copy`, `paste`,
-`select_all`, `copy_scrollback` and `reload_config`, each with a title and a category for
+`select_all`, `copy_scrollback`, `search` and `reload_config`, each with a title and a category for
 listing. The defaults MUST be: Ctrl (Cmd on
 macOS) with `=` or `+` for `zoom_in`, `-` for `zoom_out` and `0` for
 `reset_zoom`; Shift+PageUp/PageDown/Home/End for the scroll actions;
@@ -337,7 +337,8 @@ Ctrl+Shift+T/W for `new_tab`/`close_tab`; Ctrl+Tab and Ctrl+Shift+Tab for
 `next_tab`/`previous_tab`; Alt+1..9 for `goto_tab_N`; Ctrl+Shift+P for
 `command_palette`; Ctrl+Shift+C for `copy` and Ctrl+Shift+V for `paste`
 (Cmd+C and Cmd+V on macOS), plus Shift+Insert for `paste`; Ctrl+Shift+A
-(Cmd+A on macOS) for `select_all`. `copy_scrollback` and `reload_config`
+(Cmd+A on macOS) for `select_all`; Ctrl+Shift+F (Cmd+F on macOS) for
+`search`. `copy_scrollback` and `reload_config`
 MUST be unbound by default. Ctrl+C, Ctrl+V and Ctrl+A MUST reach the shell.
 `copy` without a selection MUST do nothing, and MUST NOT write to the PTY.
 `copy_scrollback` MUST copy the focused pane's history and screen text to

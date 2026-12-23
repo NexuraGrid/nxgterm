@@ -16,6 +16,7 @@ use nxg_config::{
 use nxg_core::fallback::{self, Init};
 use nxg_core::mouse::{MouseAction, MouseButton, MouseEvent};
 use nxg_core::ports::{ChildProcess, Clipboard, ClipboardKind, PtyControl, RenderError, Renderer};
+use nxg_core::selection::Span;
 use nxg_core::{CellPixels, ReportedColors, TermSize, Terminal, WinSize};
 use nxg_pty::ShellCommand;
 use nxg_render::paint::dim;
@@ -40,6 +41,7 @@ use crate::inbox::{Consumer, Producer, Push};
 use crate::input::{self, Dropped, Input};
 use crate::mouse::{Capture, Clicks, Drag, Pointer, ViewportScroll, Wheel, WheelAction};
 use crate::panes::{Axis, DividerPath, PaneId, SplitError};
+use crate::search::{self, Search};
 use crate::sync::Holds;
 use crate::tab::{self, Exit, PaneCommand, PaneIds, Tab, Under};
 use crate::tabs::{TabId, Tabs};
@@ -164,6 +166,8 @@ struct Session {
     /// The command palette, while it is open: it takes the keys and the
     /// clicks, and is drawn over the grid.
     palette: Option<CommandPalette>,
+    /// The open search: it takes the keys while its pane has the focus.
+    search: Option<Search>,
     /// Left-button presses, for double and triple clicks.
     clicks: Clicks,
     /// The redraws held while apps on screen are mid-frame (mode 2026),
@@ -321,6 +325,7 @@ impl App {
             divider_hover: None,
             bar_pointer: None,
             palette: None,
+            search: None,
             clicks: Clicks::default(),
             holds: Holds::default(),
             backlog: Vec::new(),
@@ -541,6 +546,10 @@ impl App {
             return;
         }
         let action = bindings::resolve(&self.bindings, &event.logical_key, self.modifiers);
+        if self.session.as_mut().is_some_and(Session::searching) {
+            self.search_key(event, action);
+            return;
+        }
         if let Some(action) = action {
             if self.perform(action) {
                 return;
@@ -567,6 +576,63 @@ impl App {
         }
     }
 
+    /// Opens a search of the focused pane, or closes the open one.
+    fn toggle_search(&mut self) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let open = session.searching();
+        let focused = session.focused_id().zip(tab::focused(&session.tabs));
+        session.search = focused
+            .filter(|_| !open)
+            .map(|(id, pane)| Search::new(id, &pane.terminal));
+        session.window.request_redraw();
+    }
+
+    /// Handles a key press while a search is open: nothing reaches the
+    /// pty. Bound actions still run, except that pasting goes to the query.
+    fn search_key(&mut self, event: &KeyEvent, action: Option<Action>) {
+        match action {
+            Some(Action::Paste) => match self.clipboard.get_text(ClipboardKind::Clipboard) {
+                Ok(text) => {
+                    let line = text.lines().next().unwrap_or_default();
+                    self.search_input(command_palette::Input::Text(line.to_owned()));
+                }
+                Err(error) => eprintln!("nxgterm: {error}"),
+            },
+            Some(action) => {
+                self.perform(action);
+            }
+            None => {
+                let text = event.text.as_deref();
+                let input = command_palette::input(&event.logical_key, text, self.modifiers);
+                if let Some(input) = input {
+                    self.search_input(input);
+                }
+            }
+        }
+    }
+
+    /// Gives `input` to the open search and shows what it found.
+    fn search_input(&mut self, input: command_palette::Input) {
+        let shift = self.modifiers.shift_key();
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let Some(search) = &mut session.search else {
+            return;
+        };
+        let Some(pane) = tab::pane_mut(&mut session.tabs, search.pane) else {
+            return;
+        };
+        match search.handle(input, shift, &mut pane.terminal) {
+            search::Outcome::Close => session.search = None,
+            search::Outcome::Redraw => {}
+            search::Outcome::Ignore => return,
+        }
+        session.window.request_redraw();
+    }
+
     /// Handles input method events: the preedit is drawn at the cursor and
     /// committed text is typed into the focused pane (or the palette).
     fn ime(&mut self, ime: Ime) {
@@ -579,7 +645,7 @@ impl App {
                 let preedit = Preedit::new(&text, caret.map(|(start, _)| start));
                 let composing = preedit.is_some();
                 session.preedit.update(session.focused_id(), preedit);
-                if composing {
+                if composing && !session.searching() {
                     session.scroll_viewport(ViewportScroll::Bottom);
                 }
                 session.window.request_redraw();
@@ -595,6 +661,10 @@ impl App {
                         let outcome = palette.handle(input, rows);
                         self.palette_done(outcome);
                     }
+                    return;
+                }
+                if session.searching() {
+                    self.search_input(command_palette::Input::Text(text));
                     return;
                 }
                 session.scroll_viewport(ViewportScroll::Bottom);
@@ -622,6 +692,10 @@ impl App {
             }
             Action::CommandPalette => {
                 self.toggle_palette();
+                return true;
+            }
+            Action::Search => {
+                self.toggle_search();
                 return true;
             }
             Action::Copy => {
@@ -694,6 +768,7 @@ impl App {
             | Action::SelectAll
             | Action::CopyScrollback
             | Action::CommandPalette
+            | Action::Search
             | Action::ZoomIn
             | Action::ZoomOut
             | Action::ResetZoom
@@ -1342,7 +1417,15 @@ impl Session {
             return false;
         };
         let now = Instant::now();
+        // Output shows the live screen again, except while searching the
+        // history: there the view stays on what was found.
+        let searched = self.search.as_ref().is_some_and(|s| s.pane == id);
+        let held = (searched && pane.terminal.display_offset() > 0)
+            .then(|| pane.terminal.point_at(0, 0).line);
         let Parsed { advanced, more } = pane.parse(scrollback, budget, now);
+        if let Some(top) = held {
+            pane.terminal.scroll_display_to(top);
+        }
         if !advanced {
             return more;
         }
@@ -1674,6 +1757,14 @@ impl Session {
         self.window.request_redraw();
     }
 
+    /// Whether a search is open. One whose pane lost the focus (or closed)
+    /// ends here.
+    fn searching(&mut self) -> bool {
+        let focused = self.focused_id();
+        self.search.take_if(|s| Some(s.pane) != focused);
+        self.search.is_some()
+    }
+
     /// The focused pane of the active tab.
     fn focused_id(&self) -> Option<PaneId> {
         self.tabs.active().map(|tab| tab.panes.focused().0)
@@ -1924,6 +2015,7 @@ impl Session {
 
     fn redraw(&mut self, config: &Config) -> Result<(), Box<dyn Error>> {
         self.sync_window_title();
+        self.searching(); // Drops a search whose pane lost the focus.
         let band = self.band_shapes(config);
         let Some(tab) = self.tabs.active() else {
             return Ok(());
@@ -1961,6 +2053,31 @@ impl Session {
             width,
             color,
         );
+        // The search bar goes at the top right of its pane, and a line
+        // under every match in view.
+        let searched = self
+            .search
+            .as_ref()
+            .filter(|_| palette.is_none())
+            .and_then(|search| {
+                let placed = tab::placements(tab, content);
+                let rect = placed.into_iter().find(|p| p.id == search.pane)?.rect;
+                let terminal = &tab.panes.get(search.pane)?.terminal;
+                let cols = Search::bar_cols(rect.cols);
+                let surface = command_palette::surface(theme.background, theme.foreground);
+                let covered = rect.cols - cols;
+                let at = self.grid_layout().at(rect.col, rect.row);
+                for span in terminal.search_viewport(search.query()) {
+                    shapes.extend(underlines(
+                        terminal,
+                        &span,
+                        at,
+                        theme.ansi[3],
+                        |col, row| row == 0 && col >= covered,
+                    ));
+                }
+                Some((search.bar(cols, surface), rect.col + covered, rect.row))
+            });
         shapes.extend(band);
         // The IME's preedit and candidate window go at the focused cursor.
         let focused_cursor = tab::placements(tab, content)
@@ -1989,7 +2106,12 @@ impl Session {
                 col: rect.col,
                 row: rect.row,
             })
-            .or(preedit);
+            .or(preedit)
+            .or(searched.as_ref().map(|(terminal, col, row)| Overlay {
+                terminal,
+                col: *col,
+                row: *row,
+            }));
         if let Some((col, row)) = focused_cursor {
             let layout = self.grid_layout();
             let (x, y) = layout.origin(u32::from(col), u32::from(row));
@@ -2470,6 +2592,38 @@ fn band_height(integrated: bool, title_bar: &TitleBarConfig, style: &Style, scal
     }
 }
 
+/// Lines under the cells of `span` that show in the viewport of `terminal`,
+/// drawn at `layout`; cells (`col`, `row`) that are `covered` are left out.
+fn underlines(
+    terminal: &Terminal,
+    span: &Span,
+    layout: Layout,
+    color: u32,
+    covered: impl Fn(u16, u16) -> bool,
+) -> Vec<Shape> {
+    let size = terminal.size();
+    let (width, height) = (layout.cell.width, layout.cell.height);
+    let thick = (height / 10).max(1);
+    let mut shapes = Vec::new();
+    for row in 0..size.rows() {
+        let line = terminal.point_at(0, row).line;
+        let cols = span.cols_on(line, size.cols()).unwrap_or(0..0);
+        let cols = cols.start..cols.clone().find(|&c| covered(c, row)).unwrap_or(cols.end);
+        if cols.is_empty() {
+            continue;
+        }
+        let (x, y) = layout.origin(u32::from(cols.start), u32::from(row));
+        shapes.push(Shape::Rect {
+            x: x as i32,
+            y: (y + height - thick) as i32,
+            width: u32::from(cols.end - cols.start) * width,
+            height: thick,
+            color,
+        });
+    }
+    shapes
+}
+
 /// The renderer's cells inset by `padding` pixels. Takes the subtrait\n/// object directly: upcasting to `&dyn Renderer` needs Rust 1.86.
 fn layout(renderer: &dyn WindowRenderer, padding: u32) -> Layout {
     let (width, height) = renderer.cell_size();
@@ -2762,6 +2916,41 @@ mod tests {
             input_dropped: false,
         };
         (pane, resizes, written)
+    }
+
+    #[test]
+    fn matches_are_underlined_where_they_show_and_not_covered() {
+        let mut terminal = Terminal::new(size(4, 2));
+        terminal.advance(b"zabcde"); // zabc|de
+        let layout = Layout {
+            cell: CellSize {
+                width: 10,
+                height: 20,
+            },
+            padding: 0,
+            left: 0,
+            top: 0,
+        };
+        let span = terminal.search("abcd")[0];
+        let rects = |covered: fn(u16, u16) -> bool| -> Vec<_> {
+            underlines(&terminal, &span, layout, 7, covered)
+                .into_iter()
+                .map(|shape| match shape {
+                    Shape::Rect {
+                        x,
+                        y,
+                        width,
+                        height,
+                        color: 7,
+                    } => (x, y, width, height),
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        };
+        assert_eq!(rects(|_, _| false), [(10, 18, 30, 2), (0, 38, 10, 2)]);
+        let bar = |col, row| row == 0 && col >= 3;
+        assert_eq!(rects(bar), [(10, 18, 20, 2), (0, 38, 10, 2)]);
+        assert_eq!(rects(|_, row| row == 0), [(0, 38, 10, 2)]);
     }
 
     #[test]
