@@ -2687,13 +2687,14 @@ fn band_height(integrated: bool, title_bar: &TitleBarConfig, style: &Style, scal
 
 /// The address of a link as a one-row terminal on the color `surface`, at
 /// most `cols` wide. One that does not fit is cut at its end; when not even
-/// the host fits, only the end of the host shows, which says whose it is.
+/// the host (or mail recipient) fits, only its end shows, which says whose it
+/// is.
 fn link_label(address: &str, cols: u16, surface: (u8, u8, u8)) -> Terminal {
     let cols = cols.max(1);
     let room = usize::from(cols.saturating_sub(2));
     let count = address.chars().count();
     // The address is ASCII up to the end of the host.
-    let host = nxg_core::terminal::host(address).unwrap_or(address);
+    let host = nxg_core::terminal::destination(address).unwrap_or(address);
     let host_end = host.as_ptr() as usize - address.as_ptr() as usize + host.len();
     // `width_of` measures up to 256 cells.
     let fits = count <= 256 && usize::from(crate::ime::width_of(address)) <= room;
@@ -3069,6 +3070,9 @@ mod tests {
         let path = format!("https://x.org/{}", "a".repeat(900));
         assert_eq!(text(&path, 300).trim_end().chars().last(), Some('…'));
         assert!(text(&path, 300).starts_with(" https://x.org/aaa"));
+        let mail = format!("mailto:boss@evil.example?body={}good.com", "a".repeat(80));
+        assert!(text(&mail, 80).starts_with(" mailto:boss@evil.example?body=aaa"));
+        assert_eq!(text(&mail, 15), " …evil.example ");
         for cols in 1..30 {
             text(short, cols);
             text("mailto:a@b.c", cols);

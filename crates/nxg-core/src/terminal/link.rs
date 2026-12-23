@@ -34,7 +34,12 @@ pub fn is_openable(address: &str) -> bool {
         return false;
     }
     if let Some(host) = host(address) {
-        return !host.is_empty() && host.is_ascii() && !host.contains('@');
+        // A longer port is padding, which could push the name out of sight.
+        let port = host.rsplit_once(':').map_or("", |(_, port)| port);
+        return !host.is_empty()
+            && host.is_ascii()
+            && !host.contains('@')
+            && (port.len() <= 5 || port.ends_with(']'));
     }
     after_scheme(address, "mailto:").is_some_and(|mail| {
         let (to, fields) = mail.split_once('?').unwrap_or((mail, ""));
@@ -44,6 +49,9 @@ pub fn is_openable(address: &str) -> bool {
         };
         !mail.is_empty()
             && !to.starts_with('-')
+            && to.is_ascii()
+            // Encoded or misplaced separators could smuggle other fields.
+            && !to.contains(['%', '&'])
             && (fields.is_empty() || fields.split('&').all(known))
     })
 }
@@ -53,6 +61,12 @@ pub fn is_openable(address: &str) -> bool {
 pub fn host(address: &str) -> Option<&str> {
     let rest = after_scheme(address, "https://").or_else(|| after_scheme(address, "http://"))?;
     rest.split(['/', '?', '#']).next()
+}
+
+/// The part of `address` that says where it goes: the host, or who gets the
+/// mail.
+pub fn destination(address: &str) -> Option<&str> {
+    host(address).or_else(|| after_scheme(address, "mailto:")?.split('?').next())
 }
 
 /// What follows `scheme`, in any case, at the start of `address`.
@@ -300,6 +314,11 @@ mod tests {
             "https://\u{430}pple.com",
             "mailto:",
             "mailto:-x@b.c",
+            "mailto:a@ex\u{3164}ample.com",
+            "mailto:a@\u{430}pple.com",
+            "mailto:a@b.c%3Fattach=/etc/passwd",
+            "mailto:a@b.c&attach=/etc/passwd",
+            "https://x.org:000000443/",
             "mailto:a@b.c?attach=/etc/passwd",
             "mailto:a@b.c?%61ttach=/etc/passwd",
             "mailto:a@b.c?subject=x&Attachment=/etc/passwd",
@@ -316,6 +335,8 @@ mod tests {
             "http://x",
             "HTTPS://x.org/ñ",
             "http://[::1]:80/@a",
+            "http://[::ffff:1.2.3.4]/",
+            "http://x.org:65535/",
             "https://x.org?q=a@b",
             "mailto:attache@b.c",
             "mailto:a@b.c?Subject=hi&body=attach",

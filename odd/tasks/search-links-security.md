@@ -19,7 +19,7 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 - T1 [S1] Harden kitty file transmission (inline) — done — commit: 1108a8c
 - T2 [S2] Search the history (inline) — done — commit: c6be5bb
 - T3 [S3] OSC 8 and plain URL links (inline) — done — commit: 5774656
-- T4 [S1, S2, S3] Independent verification (item 2: security) — in progress
+- T4 [S1, S2, S3] Independent verification (item 2: security) — done
 
 ## Log
 
@@ -30,3 +30,5 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 - L5 (evidence): real app driven in an isolated virtual KWin (X11, CPU renderer): Ctrl+click opened exactly the URL and the OSC 8 address, not the `file:` one nor without Ctrl; search showed 200/200, 40 times Enter went to 160/200, and keys reached the shell after closing.
 - L6 (verifier, first pass): S2 pass; S1 fail (raw formats told that a file exists, and its size); S3 fail (userinfo and long hosts hid the real host, `%61ttach` passed the mailto filter, vte cut addresses with many `;`). Fixed in one batch: raw pixels only from marked temp files, ASCII hosts without user name, mailto fields allowlist, cut addresses refused, label keeps the end of the host.
 - L7 (known, not changed): on Windows an OSC 7 path like `//server/share` can still become the directory of a new pane; it predates this change.
+- L8 (verifier, recheck of fc65e59): file replies, web hosts, cut addresses and the link flood closed; the 37 search differences were all an error of the test oracle. Left open: a mailto label could hide the recipient, and mail domains accepted lookalike letters. Fixed with tests (also zero-padded ports and encoded separators in the recipient); this last fix was checked by the author's tests only.
+- L9 (known): in a flood of distinct links, up to 4,096 new ones may print as plain text.

@@ -25,7 +25,7 @@ mod selection;
 mod testing;
 mod title;
 
-pub use link::{Link, host, is_openable};
+pub use link::{Link, destination, is_openable};
 pub use modes::Modes;
 use modes::MouseModes;
 use screen::Screen;
