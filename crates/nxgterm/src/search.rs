@@ -115,8 +115,11 @@ impl Search {
 
     /// The line to keep at the top of the view while output arrives: the
     /// one there now, if something was found or the view is on the history.
+    /// None on the alternate screen, which does not scroll: the line would
+    /// move the main screen when the program ends.
     pub fn held_top(&self, terminal: &Terminal) -> Option<u64> {
-        let held = self.position.1 > 0 || terminal.display_offset() > 0;
+        let found = self.position.1 > 0 || terminal.display_offset() > 0;
+        let held = found && !terminal.modes().alt_screen;
         held.then(|| terminal.point_at(0, 0).line)
     }
 
@@ -210,6 +213,20 @@ mod tests {
         assert_eq!(t.point_at(0, 0).line, top);
         print(&search, &mut t);
         assert_eq!(t.point_at(0, 0).line, top);
+    }
+
+    #[test]
+    fn leaving_a_full_screen_program_shows_the_live_screen() {
+        let mut t = terminal();
+        t.advance(b"\x1b[?1049hfull");
+        let mut search = open(&t);
+        type_in(&mut search, &mut t, "full");
+        let top = search.held_top(&t);
+        t.advance(b"\x1b[?1049l\r\nmore\r\nmore");
+        if let Some(top) = top {
+            t.scroll_display_to(top);
+        }
+        assert_eq!(t.display_offset(), 0);
     }
 
     #[test]
