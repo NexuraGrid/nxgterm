@@ -29,10 +29,14 @@ impl Region {
     }
 }
 
-/// A `cols x rows` grid stored row-major.
+/// A `cols x rows` grid stored row-major, as a ring of rows: scrolling the
+/// whole screen, which happens for every line of output, moves `first`
+/// instead of the cells.
 #[derive(Debug, Clone)]
 pub struct Grid {
     size: TermSize,
+    /// Where row 0 is stored, in rows.
+    first: u16,
     cells: Vec<Cell>,
 }
 
@@ -41,6 +45,7 @@ impl Grid {
         let len = usize::from(size.cols()) * usize::from(size.rows());
         Self {
             size,
+            first: 0,
             cells: vec![Cell::default(); len],
         }
     }
@@ -63,30 +68,45 @@ impl Grid {
     /// bottom. Rows outside the region never move; `n` is clamped to the
     /// region height.
     pub fn scroll_up_in(&mut self, top: u16, bottom: u16, n: u16, blank: Cell) {
-        let Some((start, end, shift)) = self.region_span(top, bottom, n) else {
-            return;
-        };
-        self.cells.copy_within(start + shift..end, start);
-        self.cells[end - shift..end].fill(blank);
+        let n = n.min(self.height(top, bottom));
+        let rows = self.size.rows();
+        if (Region { top, bottom }).is_full(rows) {
+            self.first = wrap(self.first, n, rows);
+        } else {
+            for row in top + n..=bottom {
+                self.copy_row(row, row - n);
+            }
+        }
+        for row in bottom + 1 - n..=bottom {
+            self.row_mut(row).fill(blank);
+        }
     }
 
     /// Mirror of [`Grid::scroll_up_in`]: rows move down, the top is blanked.
     pub fn scroll_down_in(&mut self, top: u16, bottom: u16, n: u16, blank: Cell) {
-        let Some((start, end, shift)) = self.region_span(top, bottom, n) else {
-            return;
-        };
-        self.cells.copy_within(start..end - shift, start + shift);
-        self.cells[start..start + shift].fill(blank);
+        let n = n.min(self.height(top, bottom));
+        let rows = self.size.rows();
+        if (Region { top, bottom }).is_full(rows) {
+            self.first = wrap(self.first, rows - n, rows);
+        } else {
+            for row in (top + n..=bottom).rev() {
+                self.copy_row(row - n, row);
+            }
+        }
+        for row in top..top + n {
+            self.row_mut(row).fill(blank);
+        }
     }
 
-    /// Cell offsets `(start, end, shift)` of a scroll, or `None` when there
-    /// is nothing to move. Panics on rows outside the grid, like `row()`.
-    fn region_span(&self, top: u16, bottom: u16, n: u16) -> Option<(usize, usize, usize)> {
-        let start = self.span(top).start;
-        let end = self.span(bottom).end;
-        let cols = usize::from(self.size.cols());
-        let shift = usize::from(n) * cols;
-        (start < end && shift > 0).then_some((start, end, shift.min(end - start)))
+    /// Rows in `top..=bottom`. Panics on rows outside the grid, like `row()`.
+    fn height(&self, top: u16, bottom: u16) -> u16 {
+        assert!(bottom < self.size.rows(), "row {bottom} out of bounds");
+        (bottom + 1).saturating_sub(top)
+    }
+
+    fn copy_row(&mut self, from: u16, to: u16) {
+        let (from, to) = (self.span(from), self.span(to));
+        self.cells.copy_within(from, to.start);
     }
 
     /// ICH: opens `n` blank cells at `col`, pushing the rest of the row right;
@@ -138,9 +158,14 @@ impl Grid {
     fn span(&self, row: u16) -> std::ops::Range<usize> {
         assert!(row < self.size.rows(), "row {row} out of bounds");
         let cols = usize::from(self.size.cols());
-        let start = usize::from(row) * cols;
+        let start = usize::from(wrap(self.first, row, self.size.rows())) * cols;
         start..start + cols
     }
+}
+
+/// `row + n` in a ring of `rows`; both are at most `rows`.
+fn wrap(row: u16, n: u16, rows: u16) -> u16 {
+    ((u32::from(row) + u32::from(n)) % u32::from(rows)) as u16
 }
 
 #[cfg(test)]
@@ -179,6 +204,59 @@ mod tests {
         let grid = Grid::new(size(3, 2));
         assert_eq!(grid.row(0), &[Cell::default(); 3]);
         assert_eq!(grid.row(1).len(), 3);
+    }
+
+    /// Every scroll against a plain list of rows, starting from each other's
+    /// result so the ring is at many positions.
+    #[test]
+    fn scrolls_match_a_plain_list_of_rows() {
+        const ROWS: u16 = 5;
+        let mut grid = letters(ROWS);
+        let mut model: Vec<char> = ('a'..='e').collect();
+        let mut next = 0u32;
+        for round in 0..3 {
+            for top in 0..ROWS {
+                for bottom in top..ROWS {
+                    for n in 0..=ROWS + 1 {
+                        for up in [true, false] {
+                            if up {
+                                grid.scroll_up_in(top, bottom, n, Cell::default());
+                            } else {
+                                grid.scroll_down_in(top, bottom, n, Cell::default());
+                            }
+                            let region = &mut model[top.into()..=bottom.into()];
+                            let n = usize::from(n).min(region.len());
+                            let len = region.len();
+                            if up {
+                                region.rotate_left(n);
+                                region[len - n..].fill(' ');
+                            } else {
+                                region.rotate_right(n);
+                                region[..n].fill(' ');
+                            }
+                            let shown: Vec<char> = (0..ROWS).map(|r| grid.row(r)[0].ch).collect();
+                            assert_eq!(shown, model, "{round} {top}..={bottom} by {n} up {up}");
+                            // Mark every row again, so all of them can be told apart.
+                            for r in 0..ROWS {
+                                next += 1;
+                                let ch = char::from_u32(0x4e00 + next % 5000).unwrap();
+                                put(&mut grid, 0, r, ch);
+                                model[usize::from(r)] = ch;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_scrolled_grid_resizes_in_order() {
+        let mut grid = letters(4);
+        grid.scroll_up_in(0, 3, 2, Cell::default());
+        grid.resize(size(2, 3));
+        let shown: String = (0..3).map(|r| grid.row(r)[0].ch).collect();
+        assert_eq!(shown, "cd ");
     }
 
     fn letters(rows: u16) -> Grid {
