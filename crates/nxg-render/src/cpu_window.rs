@@ -5,12 +5,14 @@
 //! [`WindowRenderer::translucent`]).
 
 use std::num::NonZeroU32;
+use std::slice::from_ref;
 
 use nxg_core::Terminal;
 use nxg_core::ports::{RenderError, Renderer};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use softbuffer::{Context, SoftBufferError, Surface};
 
+use crate::damage::Damage;
 use crate::frame::Frame;
 use crate::renderer::CpuRenderer;
 use crate::shape::Shape;
@@ -20,6 +22,8 @@ use crate::style::{Header, Overlay, PaneView, Style, WindowRenderer};
 pub struct CpuWindowRenderer<W: HasDisplayHandle + HasWindowHandle> {
     surface: Surface<W, W>,
     renderer: CpuRenderer,
+    /// What to repaint of a buffer that holds an earlier frame.
+    damage: Damage,
     width: u32,
     height: u32,
     /// The window was created transparent: fill the top byte of each pixel.
@@ -46,6 +50,7 @@ impl<W: HasDisplayHandle + HasWindowHandle + Clone> CpuWindowRenderer<W> {
         Ok(Self {
             surface,
             renderer: CpuRenderer::new(style),
+            damage: Damage::default(),
             width: 0,
             height: 0,
             transparent_window,
@@ -76,6 +81,7 @@ impl<W: HasDisplayHandle + HasWindowHandle> Renderer for CpuWindowRenderer<W> {
 impl<W: HasDisplayHandle + HasWindowHandle> WindowRenderer for CpuWindowRenderer<W> {
     fn set_style(&mut self, style: Style) {
         self.renderer.set_style(style);
+        self.damage.reset();
     }
 
     fn translucent(&self) -> bool {
@@ -97,13 +103,23 @@ impl<W: HasDisplayHandle + HasWindowHandle> WindowRenderer for CpuWindowRenderer
         let fatal = |error: SoftBufferError| RenderError::Fatal(error.to_string());
         self.surface.resize(width, height).map_err(fatal)?;
         let mut buffer = self.surface.buffer_mut().map_err(fatal)?;
+        let size = (width.get(), height.get());
+        let layout = self.renderer.layout();
+        let bands = self
+            .damage
+            .next(buffer.age(), size, layout, header, panes, overlay, shapes);
         let mut frame = Frame::new(&mut buffer, width.get(), height.get())
             .ok_or_else(|| RenderError::Fatal("surface buffer smaller than the window".into()))?;
         self.renderer
-            .render_layers(header, panes, overlay, shapes, &mut frame);
+            .render_bands(header, panes, overlay, shapes, bands.as_deref(), &mut frame);
         if self.transparent_window {
-            set_opaque_alpha(&mut buffer);
+            let whole = 0..size.1;
+            for band in bands.as_deref().unwrap_or(from_ref(&whole)) {
+                let row = |y: u32| y.min(size.1) as usize * size.0 as usize;
+                set_opaque_alpha(&mut buffer[row(band.start)..row(band.end)]);
+            }
         }
+        // All of it: the system may have lost parts that did not change.
         buffer.present().map_err(fatal)
     }
 }

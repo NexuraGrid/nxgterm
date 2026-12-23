@@ -1,5 +1,7 @@
 //! Font-independent drawing: cell geometry, colors, backgrounds and cursor.
 
+use std::ops::Range;
+
 use nxg_core::{Cell, Color, Cursor, CursorShape, Flags, TermSize, Terminal, Underline};
 
 use crate::frame::Frame;
@@ -44,6 +46,13 @@ impl Layout {
             self.padding + self.left + col * self.cell.width,
             self.padding + self.top + row * self.cell.height,
         )
+    }
+
+    /// The pixel rows that `row` may draw on: its own and, as glyphs may
+    /// overhang, one cell height above and below.
+    pub fn reach(self, row: u16) -> Range<u32> {
+        let (_, y) = self.origin(0, u32::from(row));
+        y.saturating_sub(self.cell.height)..y + 2 * self.cell.height
     }
 
     /// The layout whose cell `0, 0` is this one's cell `col`, `row`, for
@@ -250,6 +259,9 @@ pub fn paint_backgrounds(
 ) {
     let cell = layout.cell;
     for row in 0..term.size().rows() {
+        if !frame.shows(&layout.reach(row)) {
+            continue;
+        }
         let selected = term.selected_cols(row);
         for (col, c) in term.display_row(row).iter().enumerate() {
             let (_, bg) = look_colors(c, is_selected(&selected, col), palette, look);

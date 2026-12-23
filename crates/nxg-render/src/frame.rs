@@ -1,5 +1,7 @@
 //! Caller-owned 0RGB framebuffer and pixel primitives.
 
+use std::ops::Range;
+
 use crate::palette::Rgb;
 
 /// A `width x height` row-major view over a pixel buffer.
@@ -8,6 +10,8 @@ pub struct Frame<'a> {
     pixels: &'a mut [u32],
     width: u32,
     height: u32,
+    /// The pixel rows drawing may touch.
+    clip: Range<u32>,
 }
 
 impl<'a> Frame<'a> {
@@ -18,7 +22,18 @@ impl<'a> Frame<'a> {
             pixels,
             width,
             height,
+            clip: 0..height,
         })
+    }
+
+    /// Keeps drawing, [`Frame::clear`] included, inside pixel `rows`.
+    pub fn set_clip(&mut self, rows: Range<u32>) {
+        self.clip = rows.start.min(self.height)..rows.end.min(self.height);
+    }
+
+    /// Whether drawing in pixel `rows` may show.
+    pub fn shows(&self, rows: &Range<u32>) -> bool {
+        rows.start < self.clip.end && self.clip.start < rows.end
     }
 
     pub fn width(&self) -> u32 {
@@ -34,14 +49,16 @@ impl<'a> Frame<'a> {
     }
 
     pub fn clear(&mut self, color: Rgb) {
-        let len = self.width as usize * self.height as usize;
-        self.pixels[..len].fill(color);
+        let row = |y: u32| y as usize * self.width as usize;
+        let span = row(self.clip.start)..row(self.clip.end.max(self.clip.start));
+        self.pixels[span].fill(color);
     }
 
     /// Fills a rectangle, clipped to the frame.
     pub fn fill_rect(&mut self, x: u32, y: u32, w: u32, h: u32, color: Rgb) {
         let x_end = x.saturating_add(w).min(self.width);
-        let y_end = y.saturating_add(h).min(self.height);
+        let y_end = y.saturating_add(h).min(self.clip.end);
+        let y = y.max(self.clip.start);
         if x >= x_end {
             return;
         }
@@ -57,9 +74,11 @@ impl<'a> Frame<'a> {
         let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else {
             return;
         };
-        let Some(i) = self.index(x, y) else {
+        // The clip is inside the frame.
+        if x >= self.width || !self.clip.contains(&y) {
             return;
-        };
+        }
+        let i = y as usize * self.width as usize + x as usize;
         let dst = self.pixels[i];
         let a = u32::from(alpha);
         let mix = |shift: u32| {
@@ -93,6 +112,23 @@ mod tests {
         let mut frame = Frame::new(&mut pixels, 3, 3).unwrap();
         frame.fill_rect(1, 1, 10, 10, 7);
         assert_eq!(pixels, [0, 0, 0, 0, 7, 7, 0, 7, 7]);
+    }
+
+    #[test]
+    fn drawing_stays_inside_the_clip() {
+        let mut pixels = vec![0; 8];
+        let mut frame = Frame::new(&mut pixels, 2, 4).unwrap();
+        frame.set_clip(1..3);
+        frame.clear(1);
+        frame.fill_rect(0, 0, 1, 9, 2);
+        frame.blend(1, 0, 0xff, 255);
+        frame.blend(1, 2, 0xff, 255);
+        assert!(frame.shows(&(0..2)) && !frame.shows(&(0..1)) && !frame.shows(&(3..4)));
+        assert_eq!(pixels, [0, 0, 2, 1, 2, 0xff, 0, 0]);
+        let mut frame = Frame::new(&mut pixels, 2, 4).unwrap();
+        frame.set_clip(9..12);
+        frame.clear(7);
+        assert_eq!(pixels[7], 0, "outside the frame");
     }
 
     #[test]

@@ -1,5 +1,4 @@
-//! Time to build one frame: every pixel (CPU) or every quad (GPU, without
-//! the upload and the drawing). Needs a system monospace font.
+//! Time to paint one frame on the CPU, without showing it. Needs a system monospace font.
 //! Run with `cargo bench -p nxg-render [-- <part of a name>]`.
 
 #[path = "../../../benches/measure.rs"]
@@ -9,7 +8,8 @@ use std::hint::black_box;
 
 use measure::measure;
 use nxg_core::{TermSize, Terminal};
-use nxg_render::{CpuRenderer, Font, Frame, Palette, Style};
+use nxg_render::damage::Damage;
+use nxg_render::{CpuRenderer, Font, Frame, Header, Palette, PaneView, Style};
 
 const PX: f32 = 16.0;
 
@@ -53,5 +53,24 @@ fn main() {
                 renderer.render(black_box(&terminal), &mut frame);
             });
         }
+        // What the window does: repaint only what changed.
+        let mut terminal = screen(size, true);
+        let mut renderer = CpuRenderer::new(style.clone());
+        let mut damage = Damage::default();
+        let mut typed = 0u32;
+        measure(&format!("cpu/{label} one letter typed"), None, || {
+            typed += 1;
+            terminal.advance(if typed.is_multiple_of(20) {
+                b"\r"
+            } else {
+                b"x"
+            });
+            let header = Header::default();
+            let panes = [PaneView::single(&terminal)];
+            let layout = renderer.layout();
+            let bands = damage.next(1, (width, height), layout, header, &panes, None, &[]);
+            let mut frame = Frame::new(&mut pixels, width, height).expect("big enough");
+            renderer.render_bands(header, &panes, None, &[], bands.as_deref(), &mut frame);
+        });
     }
 }

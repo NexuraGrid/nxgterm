@@ -1,5 +1,7 @@
 //! CPU renderer: draws a terminal grid into a framebuffer.
 
+use std::ops::Range;
+
 use nxg_core::{Flags, Terminal};
 
 use crate::frame::Frame;
@@ -57,6 +59,35 @@ impl CpuRenderer {
         shapes: &[Shape],
         frame: &mut Frame<'_>,
     ) {
+        self.render_bands(header, panes, overlay, shapes, None, frame);
+    }
+
+    /// [`CpuRenderer::render_layers`] touching only the pixel rows `bands`
+    /// (`None`: all). The rest of `frame` must hold them already.
+    pub fn render_bands(
+        &mut self,
+        header: Header<'_>,
+        panes: &[PaneView<'_>],
+        overlay: Option<Overlay<'_>>,
+        shapes: &[Shape],
+        bands: Option<&[Range<u32>]>,
+        frame: &mut Frame<'_>,
+    ) {
+        let whole = 0..frame.height();
+        for band in bands.unwrap_or(std::slice::from_ref(&whole)) {
+            frame.set_clip(band.clone());
+            self.render_clip(header, panes, overlay, shapes, frame);
+        }
+    }
+
+    fn render_clip(
+        &mut self,
+        header: Header<'_>,
+        panes: &[PaneView<'_>],
+        overlay: Option<Overlay<'_>>,
+        shapes: &[Shape],
+        frame: &mut Frame<'_>,
+    ) {
         let window = self.layout();
         frame.clear(self.style.palette.background);
         if let Some(rows) = header.rows {
@@ -84,6 +115,11 @@ impl CpuRenderer {
         paint::paint_cursor(term, frame, layout, palette, look);
         let cursor = term.display_cursor();
         for row in 0..term.size().rows() {
+            let reach = layout.reach(row);
+            if !frame.shows(&reach) {
+                continue;
+            }
+            let reach = i64::from(reach.start)..i64::from(reach.end);
             let selected = term.selected_cols(row);
             let cells = term.display_row(row);
             for (col, c) in cells.iter().enumerate() {
@@ -110,13 +146,15 @@ impl CpuRenderer {
                 let bold = c.flags.contains(Flags::BOLD);
                 let wide = paint::is_wide(cells, col);
                 for ch in paint::glyph_chars(c) {
-                    self.draw_glyph(frame, ch, bold, wide, (x, y), fg);
+                    self.draw_glyph(frame, ch, bold, wide, (x, y), &reach, fg);
                 }
             }
         }
         images::paint(term, frame, layout, true);
     }
 
+    /// Draws `ch` in the cell at `x`, `y`, cut to the pixel rows `reach`.
+    #[allow(clippy::too_many_arguments)]
     fn draw_glyph(
         &mut self,
         frame: &mut Frame<'_>,
@@ -124,17 +162,19 @@ impl CpuRenderer {
         bold: bool,
         wide: bool,
         (x, y): (i64, i64),
+        reach: &Range<i64>,
         fg: u32,
     ) {
         let baseline = i64::from(self.style.font.baseline());
         let glyph = self.style.font.glyph(ch, bold, wide);
         let left = x + i64::from(glyph.xmin);
         let top = y + baseline - i64::from(glyph.ymin) - glyph.height as i64;
-        for (i, &alpha) in glyph.coverage.iter().enumerate() {
-            if alpha > 0 {
-                let gx = (i % glyph.width) as i64;
-                let gy = (i / glyph.width) as i64;
-                frame.blend(left + gx, top + gy, fg, alpha);
+        let rows = glyph.coverage.chunks_exact(glyph.width.max(1));
+        for (y, row) in (top..).zip(rows).filter(|(y, _)| reach.contains(y)) {
+            for (x, &alpha) in (left..).zip(row) {
+                if alpha > 0 {
+                    frame.blend(x, y, fg, alpha);
+                }
             }
         }
     }
