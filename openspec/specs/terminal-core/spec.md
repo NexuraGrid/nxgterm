@@ -408,8 +408,10 @@ OSC 8 MUST link the text printed until the next OSC 8; SGR and DECRC MUST
 NOT end it, RIS MUST. A URL in the text starting with `http://` or
 `https://` MUST be a link too, through soft wraps and without surrounding
 punctuation. Only http, https and mailto addresses of valid URL chars, at
-most 2048 bytes and (for mailto) without an attachment, MUST count as links;
-anything else MUST print as plain text. At most 4096 addresses MUST be kept;
+most 2048 bytes, MUST count as links; anything else MUST print as plain text.
+Web hosts MUST be ASCII without a user name. A mailto address MUST only fill
+in to, cc, bcc, subject, body and in-reply-to. An OSC 8 address of so many
+`;` that the parser cuts it MUST NOT link. At most 4096 addresses MUST be kept;
 when full, those no cell uses are dropped. A cell MUST stay at 20 bytes: a
 linked one keeps a single combining mark.
 

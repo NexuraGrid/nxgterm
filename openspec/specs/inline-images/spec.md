@@ -97,8 +97,10 @@ when unreadable. On Windows only paths starting at a drive (`C:\`) MUST be
 accepted; UNC, verbatim and device paths MUST be refused before any
 filesystem call, since resolving them connects to the named host. With
 `[images] file_transmission = false` no file MUST be touched; RIS MUST NOT
-turn it back on. Every failure, decoding included, MUST get the same reply
-(`EBADF:cannot use file`), so that it does not tell what is on the disk.
+turn it back on. Raw pixels (`f=24`, `f=32`) MUST be read only from files
+that meet the temp file rules, since any file is valid raw data. Every failure, decoding included, MUST get the same reply
+(`EBADF:cannot use file`), so that it tells nothing about files that are not
+PNG images.
 
 #### Scenario: Device refused
 - GIVEN `a=t,t=f` with the path `/dev/zero`

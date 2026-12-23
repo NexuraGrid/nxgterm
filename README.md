@@ -510,7 +510,9 @@ and click to open it in the browser or mail program. Both kinds work:
   `ls --hyperlink`, `gh` or `cargo`.
 
 Only http, https and mailto addresses open; other OSC 8 links, such as
-`file:` ones, are plain text, since any output can print them. While a
+`file:` ones, are plain text, since any output can print them. So are web
+addresses with a user name or a host that is not plain ASCII, which can pass
+for another site. While a
 program uses the mouse (Neovim, ngmux, tmux), add `Shift`: `Ctrl+Shift+click`.
 
 ### Command palette
@@ -621,7 +623,8 @@ nxgterm shows inline images from programs such as Yazi, `kitten icat`,
   PNG, RGB and RGBA data, sent directly (chunked, optionally zlib
   compressed), from a file or from a temporary file. Unicode placeholders
   (needed inside multiplexers) and animation are not supported yet.
-  Anything printed in the terminal can name a file; the reply is the same
+  Anything printed in the terminal can name a file, so files must be PNG
+  (raw pixels only from temporary files made for it), the reply is the same
   for every failure, and on Windows only paths on a drive are opened. Turn
   it off with `[images] file_transmission = false`.
 - Sixel, with sixel scrolling (DECSDM) and the VT340 palette.

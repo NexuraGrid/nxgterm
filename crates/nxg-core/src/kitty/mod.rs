@@ -58,8 +58,8 @@ pub struct Graphics {
 type Failure = (&'static str, String);
 
 /// Why a file transmission failed. The same whatever went wrong (turned
-/// off, missing, unreadable, not an image), so that the reply does not
-/// tell the program what is on the disk.
+/// off, missing, unreadable, not an image), so that the reply tells the
+/// program nothing about files that are not images.
 fn file_failure() -> Failure {
     ("EBADF", "cannot use file".into())
 }
@@ -681,7 +681,8 @@ mod tests {
 
     #[test]
     fn file_transmission_reads_regular_files() {
-        let dir = std::env::temp_dir().join(format!("nxg-kitty-{}", std::process::id()));
+        let name = format!("tty-graphics-protocol-nxg-kitty-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("img.rgba");
         std::fs::write(&path, [1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
@@ -700,6 +701,18 @@ mod tests {
         ));
         assert!(dir_reply.starts_with("\x1b_Gi=2;EBADF:"), "{dir_reply:?}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn png_files_are_read_from_anywhere() {
+        let path = std::env::temp_dir().join(format!("nxg-png-{}", std::process::id()));
+        std::fs::write(&path, encode_png(1, 1, &[1, 2, 3, 255])).unwrap();
+        let encoded = encode_base64(path.to_string_lossy().as_bytes());
+        let mut f = Fixture::new();
+        let reply = f.reply(&format!("i=1,t=f,f=100;{encoded}"));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(reply, "\x1b_Gi=1;OK\x1b\\");
+        assert_eq!(f.store.by_id(1).unwrap().pixel(0, 0), [1, 2, 3, 255]);
     }
 
     #[test]
@@ -739,6 +752,9 @@ mod tests {
             "a=q,t=f,f=100",
             "a=t,t=f,f=32,s=900,v=900",
             "a=t,t=f,f=7",
+            // Raw data that fits the file would tell it exists.
+            "a=q,t=f,f=24,s=1,v=1",
+            "a=t,t=f,s=1,v=1,O=2,S=4",
             "a=t,t=f,f=100,o=z",
             "a=t,t=t,f=100",
         ] {

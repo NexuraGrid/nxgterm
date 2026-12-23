@@ -5,6 +5,10 @@
 //! live in a temporary directory and have `tty-graphics-protocol` in its
 //! path, as the spec requires; it is deleted after reading.
 //!
+//! Raw pixels are only read from such temp files: any file is valid raw data,
+//! so a success would tell that it exists, and its size. Elsewhere only PNG
+//! works.
+//!
 //! Any program output can name a file here, so on Windows only paths on a
 //! drive are looked at: merely resolving `\\server\share` would connect to
 //! that server and send it the user's credentials (an NTLM hash).
@@ -18,6 +22,9 @@ use crate::image::decode::{self, MAX_DATA};
 
 /// Marker every temp file path must contain.
 const TEMP_MARKER: &str = "tty-graphics-protocol";
+
+/// The `f` key of PNG data; the other formats are raw pixels.
+const PNG: u32 = 100;
 
 /// Reads the file named by the command's base64 payload.
 pub fn read(cmd: &Command) -> Result<Vec<u8>, String> {
@@ -34,8 +41,8 @@ pub fn read(cmd: &Command) -> Result<Vec<u8>, String> {
         .canonicalize()
         .map_err(|e| format!("cannot open file: {e}"))?;
     let temp = cmd.medium == b't';
-    if temp && !is_temp_file(&canonical) {
-        return Err("temporary file outside a temporary directory".into());
+    if (temp || cmd.format != PNG) && !is_temp_file(&canonical) {
+        return Err("not a temporary file for images".into());
     }
     if is_pseudo_fs(&canonical) {
         return Err("not a regular file".into());

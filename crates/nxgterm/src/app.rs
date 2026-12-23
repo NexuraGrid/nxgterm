@@ -1655,7 +1655,9 @@ impl Session {
         let busy = self.palette.is_some()
             || self.pointer.capture.is_some()
             || self.bar_pointer.is_some()
-            || self.resize_hover.is_some();
+            || self.resize_hover.is_some()
+            // The composed text takes the place of the address label.
+            || self.preedit.preedit(self.focused_id()).is_some();
         if busy || !self.pointer_inside {
             return None;
         }
@@ -2684,19 +2686,40 @@ fn band_height(integrated: bool, title_bar: &TitleBarConfig, style: &Style, scal
 }
 
 /// The address of a link as a one-row terminal on the color `surface`, at
-/// most `cols` wide: cut with `…` at its end, so the host always shows.
+/// most `cols` wide. One that does not fit is cut at its end; when not even
+/// the host fits, only the end of the host shows, which says whose it is.
 fn link_label(address: &str, cols: u16, surface: (u8, u8, u8)) -> Terminal {
-    let width = crate::ime::width_of(address).saturating_add(2);
-    let cols = width.min(cols).max(1);
-    let size = TermSize::new(cols, 1).expect("at least one cell");
-    let mut label = Terminal::new(size);
-    let (r, g, b) = surface;
-    let blank = " ".repeat(usize::from(cols));
-    label.advance(format!("\x1b[?25l\x1b[?7l\x1b[48;2;{r};{g};{b}m{blank}\r {address}").as_bytes());
+    let cols = cols.max(1);
+    let room = usize::from(cols.saturating_sub(2));
+    let count = address.chars().count();
+    // The address is ASCII up to the end of the host.
+    let host = nxg_core::terminal::host(address).unwrap_or(address);
+    let host_end = host.as_ptr() as usize - address.as_ptr() as usize + host.len();
     // `width_of` measures up to 256 cells.
-    let cut = width > cols || address.chars().count() > 256;
-    let end = if cut { "…" } else { " " };
-    label.advance(format!("\x1b[1;{cols}H{end}").as_bytes());
+    let fits = count <= 256 && usize::from(crate::ime::width_of(address)) <= room;
+    let text = if fits {
+        address.to_owned()
+    } else if host_end < room {
+        let mut text = String::new();
+        let mut used = 1; // The ellipsis.
+        for ch in address.chars() {
+            used += usize::from(crate::ime::width_of(&ch.to_string()));
+            if used > room {
+                break;
+            }
+            text.push(ch);
+        }
+        text + "…"
+    } else {
+        let tail = host.chars().rev().take(room.saturating_sub(1));
+        let tail: Vec<char> = tail.collect();
+        std::iter::once('…').chain(tail.into_iter().rev()).collect()
+    };
+    let width = crate::ime::width_of(&text).saturating_add(2).min(cols);
+    let mut label = Terminal::new(TermSize::new(width, 1).expect("at least one cell"));
+    let (r, g, b) = surface;
+    let blank = " ".repeat(usize::from(width));
+    label.advance(format!("\x1b[?25l\x1b[?7l\x1b[48;2;{r};{g};{b}m{blank}\r {text}").as_bytes());
     label
 }
 
@@ -3027,17 +3050,29 @@ mod tests {
     }
 
     #[test]
-    fn a_link_label_shows_the_address_from_its_start() {
-        let text = |cols| screen_text(&link_label("https://x.org/abc", cols, (1, 2, 3)), 1);
-        assert_eq!(text(80), " https://x.org/abc ");
-        assert_eq!(text(12), " https://x.…");
-        assert_eq!(text(1), "…");
-        let long = link_label(
-            &format!("https://x.org/{}", "a".repeat(900)),
-            300,
-            (0, 0, 0),
+    fn a_link_label_always_shows_the_end_of_the_host() {
+        let text = |address: &str, cols| {
+            let label = link_label(address, cols, (1, 2, 3));
+            assert!(label.size().cols() <= cols);
+            screen_text(&label, 1)
+        };
+        let short = "https://x.org/abc";
+        assert_eq!(text(short, 80), " https://x.org/abc ");
+        assert_eq!(text(short, 19), " https://x.org/abc ");
+        assert_eq!(text(short, 18), " https://x.org/a… ");
+        assert_eq!(text(short, 12), " …x.org ");
+        let long = format!(
+            "https://accounts.google.com.{}.evil.example/x",
+            "a".repeat(80)
         );
-        assert!(screen_text(&long, 1).ends_with('…'));
+        assert!(text(&long, 80).ends_with("aaa.evil.example "));
+        let path = format!("https://x.org/{}", "a".repeat(900));
+        assert_eq!(text(&path, 300).trim_end().chars().last(), Some('…'));
+        assert!(text(&path, 300).starts_with(" https://x.org/aaa"));
+        for cols in 1..30 {
+            text(short, cols);
+            text("mailto:a@b.c", cols);
+        }
     }
 
     #[test]

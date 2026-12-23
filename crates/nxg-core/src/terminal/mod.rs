@@ -25,7 +25,7 @@ mod selection;
 mod testing;
 mod title;
 
-pub use link::{Link, is_openable};
+pub use link::{Link, host, is_openable};
 pub use modes::Modes;
 use modes::MouseModes;
 use screen::Screen;
@@ -695,7 +695,9 @@ impl vte::Perform for State {
                     self.working_dir = Some(path);
                 }
             }
-            // The address may contain `;`, and vte split it there.
+            // The address may contain `;`, and vte split it there. It
+            // gives up at 16 pieces: such an address may lack its end.
+            [b"8", ..] if params.len() >= 16 => self.set_link(b""),
             [b"8", _, uri @ ..] => self.set_link(&uri.join(&b';')),
             [code @ (b"10" | b"11" | b"12"), specs @ ..] => {
                 let code = if *code == b"10" {

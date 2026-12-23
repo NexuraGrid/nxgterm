@@ -21,20 +21,46 @@ const MAX_ADDRESS: usize = 2048;
 /// Most different addresses kept.
 const MAX_LINKS: usize = 4096;
 
+/// Fields a mailto address may fill in. Not the rest: some mail programs
+/// attach the local files an address names.
+const MAIL_FIELDS: [&str; 6] = ["to", "cc", "bcc", "subject", "body", "in-reply-to"];
+
 /// Whether `address` may be opened: http, https or mailto, of printable
-/// chars that are valid in a URL.
+/// chars that are valid in a URL. The host must be plain ASCII without a
+/// user name before it, so that it is what it looks like: `https://a.com@b.c`
+/// goes to `b.c`, and other alphabets have lookalike and invisible letters.
 pub fn is_openable(address: &str) -> bool {
-    let has = |scheme: &str| {
-        address
-            .get(..scheme.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
-            && address.len() > scheme.len()
-    };
-    // Some mail programs attach local files named in the address.
-    let mail = has("mailto:") && !address.to_ascii_lowercase().contains("attach");
-    (has("http://") || has("https://") || mail)
-        && address.len() <= MAX_ADDRESS
-        && address.chars().all(is_url_char)
+    if address.len() > MAX_ADDRESS || !address.chars().all(is_url_char) {
+        return false;
+    }
+    if let Some(host) = host(address) {
+        return !host.is_empty() && host.is_ascii() && !host.contains('@');
+    }
+    after_scheme(address, "mailto:").is_some_and(|mail| {
+        let (to, fields) = mail.split_once('?').unwrap_or((mail, ""));
+        let known = |field: &str| {
+            let name = field.split('=').next().unwrap_or_default();
+            MAIL_FIELDS.iter().any(|f| name.eq_ignore_ascii_case(f))
+        };
+        !mail.is_empty()
+            && !to.starts_with('-')
+            && (fields.is_empty() || fields.split('&').all(known))
+    })
+}
+
+/// The host of an http or https `address`, with its port (and any user
+/// name); `None` for another scheme.
+pub fn host(address: &str) -> Option<&str> {
+    let rest = after_scheme(address, "https://").or_else(|| after_scheme(address, "http://"))?;
+    rest.split(['/', '?', '#']).next()
+}
+
+/// What follows `scheme`, in any case, at the start of `address`.
+fn after_scheme<'a>(address: &'a str, scheme: &str) -> Option<&'a str> {
+    let start = address.get(..scheme.len())?;
+    start
+        .eq_ignore_ascii_case(scheme)
+        .then(|| &address[scheme.len()..])
 }
 
 /// Whether `ch` can be part of a URL. Letters beyond ASCII are, as
@@ -84,8 +110,8 @@ impl State {
                 return;
             }
             self.sweep_links();
-            if self.links.addresses.len() > MAX_LINKS * 3 / 4 {
-                self.links.refuse = MAX_LINKS / 4;
+            if self.links.addresses.len() > MAX_LINKS / 2 {
+                self.links.refuse = MAX_LINKS;
             }
             if self.links.addresses.len() >= MAX_LINKS {
                 return;
@@ -194,8 +220,7 @@ impl State {
         if cell(end).is_some_and(|c| c.flags.contains(Flags::WIDE)) {
             end.col += 1;
         }
-        let host = address.split_once("://").map_or("", |(_, host)| host);
-        let named = host.starts_with(|c: char| c.is_alphanumeric() || c == '[');
+        let named = host(&address)?.starts_with(|c: char| c.is_alphanumeric() || c == '[');
         ((start..=end).contains(&point) && named && is_openable(&address)).then_some(Link {
             address,
             span: Span {
@@ -268,7 +293,17 @@ mod tests {
             "https://",
             "https://a b",
             "https://a\"b",
+            "https:///etc",
+            "https://user@x.org",
+            "https://good.org@evil.org/",
+            "https://ex\u{3164}ample.com",
+            "https://\u{430}pple.com",
+            "mailto:",
+            "mailto:-x@b.c",
             "mailto:a@b.c?attach=/etc/passwd",
+            "mailto:a@b.c?%61ttach=/etc/passwd",
+            "mailto:a@b.c?subject=x&Attachment=/etc/passwd",
+            "mailto:a@b.c?cc=d&amp;attach=/etc/passwd",
             "\\\\host\\share",
             "-https://x.org",
         ] {
@@ -277,10 +312,31 @@ mod tests {
             t.advance(osc8(bad, "x").as_bytes());
             assert_eq!(t.link_at(0, 0), None, "{bad}");
         }
-        for good in ["http://x", "HTTPS://x.org/ñ", "mailto:a@b.c"] {
+        for good in [
+            "http://x",
+            "HTTPS://x.org/ñ",
+            "http://[::1]:80/@a",
+            "https://x.org?q=a@b",
+            "mailto:attache@b.c",
+            "mailto:a@b.c?Subject=hi&body=attach",
+        ] {
             assert!(is_openable(good), "{good}");
         }
         assert!(!is_openable(&format!("https://{}", "a".repeat(2048))));
+    }
+
+    #[test]
+    fn an_osc_8_address_cut_by_the_parser_is_not_a_link() {
+        let linked = |semicolons: usize| {
+            let address = format!("https://x.org/?{}end", "p;".repeat(semicolons));
+            let mut t = term(9, 1);
+            t.advance(osc8(&address, "x").as_bytes());
+            let shown = t.link_at(0, 0).map(|link| link.address);
+            assert!(shown.is_none() || shown == Some(address), "never cut");
+            shown.is_some()
+        };
+        assert!(linked(0) && linked(12));
+        assert!(!linked(13) && !linked(14) && !linked(40));
     }
 
     #[test]

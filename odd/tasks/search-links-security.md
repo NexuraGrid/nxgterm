@@ -16,11 +16,17 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 
 ## Tasks
 
-- T1 [S1] Harden kitty file transmission (inline) — in progress — commit: pending
-- T2 [S2] Search the history (inline) — pending — commit: pending
-- T3 [S3] OSC 8 and plain URL links (inline) — pending — commit: pending
-- T4 [S1, S2, S3] Independent verification (item 2: security) — pending
+- T1 [S1] Harden kitty file transmission (inline) — done — commit: 1108a8c
+- T2 [S2] Search the history (inline) — done — commit: c6be5bb
+- T3 [S3] OSC 8 and plain URL links (inline) — done — commit: 5774656
+- T4 [S1, S2, S3] Independent verification (item 2: security) — in progress
 
 ## Log
 
 - L1 (user, verbatim, 2026-12-23): "Ok vamos primero con : - 0.17: seguridad, búsqueda y links."
+- L2 (evidence, 2026-12-23): RED seen for S1 (`EBADPNG` for an existing file); full suite and clippy green after each task. Search of a full 10,000-line history at 200 columns: median 32 ms (release), from 71 ms before trimming padding.
+- L3 (decision): the link id lives in the last `Marks` slot, so `Cell` stays at 20 bytes; a linked cell keeps one combining mark.
+- L4 (assessment): `gentle-ai review assess` over main..5774656: high, review due (item 2).
+- L5 (evidence): real app driven in an isolated virtual KWin (X11, CPU renderer): Ctrl+click opened exactly the URL and the OSC 8 address, not the `file:` one nor without Ctrl; search showed 200/200, 40 times Enter went to 160/200, and keys reached the shell after closing.
+- L6 (verifier, first pass): S2 pass; S1 fail (raw formats told that a file exists, and its size); S3 fail (userinfo and long hosts hid the real host, `%61ttach` passed the mailto filter, vte cut addresses with many `;`). Fixed in one batch: raw pixels only from marked temp files, ASCII hosts without user name, mailto fields allowlist, cut addresses refused, label keeps the end of the host.
+- L7 (known, not changed): on Windows an OSC 7 path like `//server/share` can still become the directory of a new pane; it predates this change.

@@ -160,8 +160,8 @@ lines = 10000
 [images]
 # Let programs show images by naming a file (kitty graphics t=f and t=t)
 # instead of sending the pixels. Anything printed in the terminal can then
-# make nxgterm open a file, though never see what is in it. Turn it off if
-# you show untrusted output; images sent directly keep working.
+# make nxgterm open a file; the most it learns is whether a path is a PNG.
+# Turn it off if you show untrusted output; images sent directly keep working.
 file_transmission = true
 
 [selection]
