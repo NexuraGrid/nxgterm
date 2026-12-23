@@ -323,6 +323,9 @@ backend = "auto"            # auto | gpu | cpu
 [scrollback]
 lines = 10000               # history kept on the main screen; 0 disables it
 
+[images]
+file_transmission = true    # let programs show images by naming a file
+
 [selection]
 copy_on_select = "primary"  # "primary" (Linux only), "clipboard", "both" or "off"
 
@@ -585,6 +588,9 @@ nxgterm shows inline images from programs such as Yazi, `kitten icat`,
   PNG, RGB and RGBA data, sent directly (chunked, optionally zlib
   compressed), from a file or from a temporary file. Unicode placeholders
   (needed inside multiplexers) and animation are not supported yet.
+  Anything printed in the terminal can name a file; the reply is the same
+  for every failure, and on Windows only paths on a drive are opened. Turn
+  it off with `[images] file_transmission = false`.
 - Sixel, with sixel scrolling (DECSDM) and the VT340 palette.
 
 Child processes see `TERM_PROGRAM=nxgterm` and the pixel size of the

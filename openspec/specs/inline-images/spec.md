@@ -93,7 +93,12 @@ and `/dev` (except `/dev/shm`) MUST be refused. Reads MUST honor offset `O`
 and size `S` and MUST be capped at 128 MiB. A temp file MUST be inside the
 system temp directory (or `/tmp`, `/dev/shm` on Unix), MUST contain
 `tty-graphics-protocol` in its path, and MUST be deleted after reading even
-when unreadable. Failures MUST reply `EBADF`.
+when unreadable. On Windows only paths starting at a drive (`C:\`) MUST be
+accepted; UNC, verbatim and device paths MUST be refused before any
+filesystem call, since resolving them connects to the named host. With
+`[images] file_transmission = false` no file MUST be touched; RIS MUST NOT
+turn it back on. Every failure, decoding included, MUST get the same reply
+(`EBADF:cannot use file`), so that it does not tell what is on the disk.
 
 #### Scenario: Device refused
 - GIVEN `a=t,t=f` with the path `/dev/zero`
@@ -103,7 +108,12 @@ when unreadable. Failures MUST reply `EBADF`.
 #### Scenario: Temp file outside temp dir
 - GIVEN `t=t` with `/home/u/tty-graphics-protocol.png`
 - WHEN handled
-- THEN it fails with "temporary file outside a temporary directory"
+- THEN the reply is `EBADF:cannot use file` and the file is kept
+
+#### Scenario: Missing and existing files look the same
+- GIVEN `a=q,t=f,f=100` with a missing path, then with a text file
+- WHEN handled
+- THEN both replies are `EBADF:cannot use file`
 
 ### Requirement: Decoding limits
 

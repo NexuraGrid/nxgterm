@@ -86,6 +86,9 @@ struct State {
     cell: CellPixels,
     images: ImageStore,
     graphics: Graphics,
+    /// Whether images may be read from files. The user's setting, so no
+    /// reset (RIS) by the child touches it.
+    image_files: bool,
     /// The sixel image being received through a DCS string.
     sixel: Option<SixelDecoder>,
     /// Sixel scrolling (DECSDM reset): images go at the cursor and move it.
@@ -142,6 +145,7 @@ impl Terminal {
                 cell: CellPixels::default(),
                 images: ImageStore::default(),
                 graphics: Graphics::new(),
+                image_files: true,
                 sixel: None,
                 sixel_scrolling: true,
                 autowrap: true,
@@ -264,6 +268,16 @@ impl Terminal {
         self.state.cell
     }
 
+    /// Whether kitty graphics commands may read images from files (on by
+    /// default).
+    pub fn set_image_files(&mut self, allowed: bool) {
+        self.state.image_files = allowed;
+    }
+
+    pub fn image_files(&self) -> bool {
+        self.state.image_files
+    }
+
     /// Stored images and their placements on screen.
     pub fn images(&self) -> &ImageStore {
         &self.state.images
@@ -348,6 +362,7 @@ impl State {
             store: &mut self.images,
             cursor: (u32::from(self.screen.col), i32::from(self.screen.row)),
             cell: self.cell,
+            files: self.image_files,
         };
         let outcome = self.graphics.handle(body, &mut ctx);
         if let Some(reply) = outcome.reply {

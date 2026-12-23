@@ -157,6 +157,13 @@ backend = "auto"
 # Lines kept after they scroll off the top of the screen; 0 disables it.
 lines = 10000
 
+[images]
+# Let programs show images by naming a file (kitty graphics t=f and t=t)
+# instead of sending the pixels. Anything printed in the terminal can then
+# make nxgterm open a file, though never see what is in it. Turn it off if
+# you show untrusted output; images sent directly keep working.
+file_transmission = true
+
 [selection]
 # Select with the left button: drag for characters, double-click for a word,
 # triple-click for a line, Alt+drag for a block. While a program uses the
@@ -264,6 +271,7 @@ pub struct Config {
     pub shell: ShellConfig,
     pub renderer: RendererConfig,
     pub scrollback: ScrollbackConfig,
+    pub images: ImagesConfig,
     pub selection: SelectionConfig,
     pub panes: PanesConfig,
     pub keybindings: KeybindingsConfig,
@@ -486,6 +494,22 @@ pub struct ScrollbackConfig {
 impl Default for ScrollbackConfig {
     fn default() -> Self {
         Self { lines: 10_000 }
+    }
+}
+
+/// `[images]`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ImagesConfig {
+    /// Whether programs may have images read from files.
+    pub file_transmission: bool,
+}
+
+impl Default for ImagesConfig {
+    fn default() -> Self {
+        Self {
+            file_transmission: true,
+        }
     }
 }
 
@@ -1097,6 +1121,8 @@ mod tests {
             args = ["-NoLogo"]
             [renderer]
             backend = "cpu"
+            [images]
+            file_transmission = false
             [scrollback]
             lines = 0
             [selection]
@@ -1117,6 +1143,7 @@ mod tests {
         assert_eq!(config.shell.args, ["-NoLogo"]);
         assert_eq!(config.renderer.backend, Backend::Cpu);
         assert_eq!(config.scrollback.lines, 0);
+        assert!(!config.images.file_transmission);
         assert_eq!(config.selection.copy_on_select, CopyOnSelect::Off);
     }
 

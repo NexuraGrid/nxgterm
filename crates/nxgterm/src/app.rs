@@ -879,6 +879,12 @@ impl App {
             if changes.panes {
                 session.window.request_redraw();
             }
+            if changes.images {
+                let allowed = new.images.file_transmission;
+                for tab in session.tabs.iter_mut() {
+                    tab.each_mut(|pane| pane.terminal.set_image_files(allowed));
+                }
+            }
             if changes.scrollback {
                 for tab in session.tabs.iter_mut() {
                     tab.each_mut(|pane| pane.terminal.set_scrollback_limit(new.scrollback.lines));
@@ -2299,6 +2305,7 @@ fn spawn_pane(
         terminal.set_cell_pixels(cell.width, cell.height);
     }
     terminal.set_scrollback_limit(config.scrollback.lines);
+    terminal.set_image_files(config.images.file_transmission);
     let palette = appearance::palette(&config.colors.resolve());
     terminal.set_reported_colors(reported_colors(&palette));
     let shell_env = env::var("SHELL").ok();
@@ -2379,6 +2386,7 @@ fn advance_guarded(
     fresh.set_cell_pixels(cell.width, cell.height);
     fresh.set_scrollback_limit(scrollback);
     fresh.set_reported_colors(terminal.reported_colors());
+    fresh.set_image_files(terminal.image_files());
     fresh.advance(notice.as_bytes());
     *terminal = fresh;
     outcome
@@ -2849,6 +2857,7 @@ mod tests {
         terminal.set_cell_pixels(9, 18);
         let colors = reported_colors(&Palette::default());
         terminal.set_reported_colors(colors);
+        terminal.set_image_files(false);
         terminal.advance(b"old\x1b[?1049h\x1b[?2026h");
         let mut recoveries = Recoveries::default();
         let now = Instant::now();
@@ -2864,6 +2873,7 @@ mod tests {
             colors,
             "the window's colors stay"
         );
+        assert!(!terminal.image_files(), "the user's setting stays");
         assert!(!terminal.synchronized(), "a fresh terminal holds no frame");
         let screen = screen_text(&terminal, 3);
         assert!(
