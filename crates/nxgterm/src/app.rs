@@ -1446,9 +1446,8 @@ impl Session {
         let now = Instant::now();
         // Output shows the live screen again, except while searching the
         // history: there the view stays on what was found.
-        let searched = self.search.as_ref().is_some_and(|s| s.pane == id);
-        let held = (searched && pane.terminal.display_offset() > 0)
-            .then(|| pane.terminal.point_at(0, 0).line);
+        let search = self.search.as_ref().filter(|s| s.pane == id);
+        let held = search.and_then(|s| s.held_top(&pane.terminal));
         let Parsed { advanced, more } = pane.parse(scrollback, budget, now);
         if let Some(top) = held {
             pane.terminal.scroll_display_to(top);

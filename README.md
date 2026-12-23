@@ -455,8 +455,8 @@ the text has an uppercase letter, and matches run through wrapped lines.
 | `Escape`, `Ctrl+Shift+F` | Close, staying where the search went |
 
 The match is a normal selection, so `Ctrl+Shift+C` copies it, also after
-closing. `Ctrl+Shift+V` pastes into the search. New output does not move the
-view while the search is open. In full-screen programs (the alternate
+closing. `Ctrl+Shift+V` pastes into the search. Once something is found,
+new output does not move the view while the search is open. In full-screen programs (the alternate
 screen) only the screen is searched.
 
 ### Selection, copy and paste

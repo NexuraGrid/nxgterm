@@ -113,6 +113,13 @@ impl Search {
         terminal.reveal(span.start.line);
     }
 
+    /// The line to keep at the top of the view while output arrives: the
+    /// one there now, if something was found or the view is on the history.
+    pub fn held_top(&self, terminal: &Terminal) -> Option<u64> {
+        let held = self.position.1 > 0 || terminal.display_offset() > 0;
+        held.then(|| terminal.point_at(0, 0).line)
+    }
+
     /// The bar's width in cells over a pane `cols` wide.
     pub fn bar_cols(cols: u16) -> u16 {
         cols.clamp(1, BAR_COLS)
@@ -181,6 +188,28 @@ mod tests {
 
     fn text(bar: &Terminal) -> String {
         bar.row(0).iter().map(|cell| cell.ch).collect()
+    }
+
+    #[test]
+    fn output_does_not_move_the_view_once_something_is_found() {
+        let mut t = terminal();
+        let mut search = open(&t);
+        let print = |search: &Search, t: &mut Terminal| {
+            let top = search.held_top(t);
+            t.advance(b"\r\nnew\r\nnew\r\nnew\r\nnew");
+            if let Some(top) = top {
+                t.scroll_display_to(top);
+            }
+        };
+        print(&search, &mut t);
+        assert_eq!(t.display_offset(), 0, "nothing found: follows the output");
+        type_in(&mut search, &mut t, "new");
+        let top = t.point_at(0, 0).line;
+        assert_eq!(t.display_offset(), 0, "found on the live screen");
+        print(&search, &mut t);
+        assert_eq!(t.point_at(0, 0).line, top);
+        print(&search, &mut t);
+        assert_eq!(t.point_at(0, 0).line, top);
     }
 
     #[test]
