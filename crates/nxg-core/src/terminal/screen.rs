@@ -147,6 +147,7 @@ impl State {
         self.focus_events = false;
         self.insert_mode = false;
         self.working_dir = None;
+        self.link = None;
         self.end_sync();
         self.selection = None;
         self.last_char = None;

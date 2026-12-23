@@ -15,7 +15,7 @@ Each item is meant to become its own OpenSpec change
 | 1 | P0 | Manual validation checklist on native Windows | (verification) |
 | 2 | P0 | Windows Server 2016 VM and macOS test passes | pty, packaging |
 | 3 | P0 | ~~Alternate screen, scroll regions and full-screen app essentials~~ Done in `fullscreen-essentials` (2026-10-07) | terminal-core |
-| 4 | P0 | Harden kitty file transmission (`t=f`/`t=t`) | inline-images |
+| 4 | P0 | ~~Harden kitty file transmission (`t=f`/`t=t`)~~ (`search-links-security`); a rate cap still open | inline-images |
 | 5 | P1 | ~~Scrollback with mouse wheel~~ Done in 0.2.0 | terminal-core, rendering |
 | 6 | P1 | ~~Selection, copy/paste and bracketed paste~~ Done in 0.3.0 | terminal-core, configuration |
 | 7 | P1 | Wide characters and emoji (unicode-width) | terminal-core, rendering |
@@ -91,6 +91,10 @@ vim, less and yazi now render and exit cleanly via alternate screen, scroll regi
 Known limitation: vttest menus 1-2 not run (tool not installed); deviations recorded in `vttest-notes.md`.
 
 ### 4. Harden kitty file transmission (`t=f`/`t=t`)
+
+**Status: Partial** (2026-12-23, `odd/tasks/search-links-security.md`): only
+drive paths on Windows, one reply for every failure, `[images]
+file_transmission`. Still open: capping file bytes per second, and #16.
 
 **Why.** Any program whose output reaches the terminal (including `cat` of
 an untrusted file or output over SSH) can make nxgterm open any regular
@@ -175,7 +179,8 @@ OSC 4/10/11/12 color queries (some TUIs query the background color to pick a the
 **Status: Partial.** OSC 0/2 and OSC 52 shipped earlier. T8e added OSC 7 (new
 tabs and splits start in the reported directory when it exists locally) and
 OSC 10/11/12 queries (answered from the theme; setting colors is ignored).
-Still open: OSC 4 queries, OSC 8 hyperlinks.
+OSC 8 hyperlinks (and plain URLs) open with Ctrl+click since
+`search-links-security`. Still open: OSC 4 queries.
 
 ### 11. Kitty unicode placeholders
 

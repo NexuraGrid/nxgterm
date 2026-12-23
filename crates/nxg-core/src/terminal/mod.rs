@@ -1,7 +1,7 @@
 //! Terminal state machine: feeds child output through a VT parser into a grid.
 
 use crate::apc::{ApcFilter, Event};
-use crate::cell::{Cell, Color, Flags, Marks, Underline};
+use crate::cell::{Cell, Color, Flags, LinkId, Marks, Underline};
 use crate::image::{ImageStore, Placement, SrcRect};
 use crate::kitty::{self, Graphics};
 use crate::ports::ClipboardKind;
@@ -12,6 +12,7 @@ use unicode_normalization::char::compose;
 use unicode_width::UnicodeWidthChar;
 
 mod edit;
+mod link;
 mod modes;
 mod osc;
 mod osc52;
@@ -24,6 +25,7 @@ mod selection;
 mod testing;
 mod title;
 
+pub use link::{Link, is_openable};
 pub use modes::Modes;
 use modes::MouseModes;
 use screen::Screen;
@@ -128,6 +130,10 @@ struct State {
     reported_colors: ReportedColors,
     /// The directory the shell last reported with OSC 7.
     working_dir: Option<String>,
+    /// The link (OSC 8) of the text being printed. Not part of the pen:
+    /// SGR and DECRC leave it alone.
+    link: Option<LinkId>,
+    links: link::Links,
 }
 
 impl Terminal {
@@ -164,6 +170,8 @@ impl Terminal {
                 clipboard: osc52::Requests::default(),
                 reported_colors: ReportedColors::default(),
                 working_dir: None,
+                link: None,
+                links: link::Links::default(),
             },
         }
     }
@@ -643,14 +651,14 @@ impl vte::Perform for State {
         }
         cells[first] = Cell {
             ch,
-            marks: Marks::default(),
+            marks: Marks::linked(self.link),
             ..pen
         };
         if wide {
             cells[first].flags.insert(Flags::WIDE);
             cells[last] = Cell {
                 ch: ' ',
-                marks: Marks::default(),
+                marks: Marks::linked(self.link),
                 ..pen
             };
             cells[last].flags.insert(Flags::WIDE_SPACER);
@@ -687,6 +695,8 @@ impl vte::Perform for State {
                     self.working_dir = Some(path);
                 }
             }
+            // The address may contain `;`, and vte split it there.
+            [b"8", _, uri @ ..] => self.set_link(&uri.join(&b';')),
             [code @ (b"10" | b"11" | b"12"), specs @ ..] => {
                 let code = if *code == b"10" {
                     10

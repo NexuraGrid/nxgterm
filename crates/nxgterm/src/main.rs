@@ -20,6 +20,7 @@ mod inbox;
 mod input;
 mod keys;
 mod mouse;
+mod open_url;
 mod panes;
 mod reload;
 mod search;

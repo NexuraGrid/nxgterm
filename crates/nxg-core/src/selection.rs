@@ -191,7 +191,7 @@ fn char_at(lines: &impl Lines, point: Point) -> Option<char> {
 
 /// The cell before `point`, continuing on the end of the previous line
 /// when that line soft-wraps into this one.
-fn before(lines: &impl Lines, point: Point) -> Option<Point> {
+pub(crate) fn before(lines: &impl Lines, point: Point) -> Option<Point> {
     if point.col > 0 {
         return Some(Point::new(point.line, point.col - 1));
     }
@@ -201,7 +201,7 @@ fn before(lines: &impl Lines, point: Point) -> Option<Point> {
 }
 
 /// Mirror of [`before`].
-fn after(lines: &impl Lines, point: Point) -> Option<Point> {
+pub(crate) fn after(lines: &impl Lines, point: Point) -> Option<Point> {
     let cells = lines.line(point.line)?;
     let last = last_col(lines, cells);
     if point.col < last {

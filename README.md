@@ -499,6 +499,20 @@ paths into the focused pane, escaped for the shell (quoted on Windows) and
 followed by a space, so shells and agents such as Claude Code take them as
 arguments.
 
+### Links
+
+Hold `Ctrl` (`Cmd` on macOS) over a link to underline it and see its address,
+and click to open it in the browser or mail program. Both kinds work:
+
+- URLs in the text (`http://` and `https://`), also across wrapped lines and
+  without the punctuation around them.
+- OSC 8 hyperlinks, whose text may differ from the address, as printed by
+  `ls --hyperlink`, `gh` or `cargo`.
+
+Only http, https and mailto addresses open; other OSC 8 links, such as
+`file:` ones, are plain text, since any output can print them. While a
+program uses the mouse (Neovim, ngmux, tmux), add `Shift`: `Ctrl+Shift+click`.
+
 ### Command palette
 
 `Ctrl+Shift+P` opens a box over the terminal listing every action with its

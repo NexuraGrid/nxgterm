@@ -389,6 +389,35 @@ clear it too.
 - WHEN text is printed on row 0
 - THEN there is no selection
 
+### Requirement: Search
+
+Searching MUST return every match in the history and the screen, oldest
+first and not overlapping, as absolute lines and columns; on the alternate
+screen only the screen MUST be searched. Case MUST be ignored unless the
+text has an uppercase letter. Matches MUST run through soft wraps but not
+line ends. Blank text and the padding after a line MUST NOT match.
+
+#### Scenario: Match across a soft wrap
+- GIVEN `abcdef` printed on a grid 4 columns wide
+- WHEN `de` is searched
+- THEN one match runs from line 0 column 3 to line 1 column 0
+
+### Requirement: Links
+
+OSC 8 MUST link the text printed until the next OSC 8; SGR and DECRC MUST
+NOT end it, RIS MUST. A URL in the text starting with `http://` or
+`https://` MUST be a link too, through soft wraps and without surrounding
+punctuation. Only http, https and mailto addresses of valid URL chars, at
+most 2048 bytes and (for mailto) without an attachment, MUST count as links;
+anything else MUST print as plain text. At most 4096 addresses MUST be kept;
+when full, those no cell uses are dropped. A cell MUST stay at 20 bytes: a
+linked one keeps a single combining mark.
+
+#### Scenario: Link to a local file
+- GIVEN `ESC ] 8 ; ; file:///etc/passwd ST x`
+- WHEN the link at `x` is asked for
+- THEN there is none
+
 ### Requirement: Replay of full-screen programs
 
 Captured output of vim, less and yazi replayed through the terminal MUST

@@ -17,7 +17,7 @@ use nxg_core::fallback::{self, Init};
 use nxg_core::mouse::{MouseAction, MouseButton, MouseEvent};
 use nxg_core::ports::{ChildProcess, Clipboard, ClipboardKind, PtyControl, RenderError, Renderer};
 use nxg_core::selection::Span;
-use nxg_core::{CellPixels, ReportedColors, TermSize, Terminal, WinSize};
+use nxg_core::{CellPixels, Link, ReportedColors, TermSize, Terminal, WinSize};
 use nxg_pty::ShellCommand;
 use nxg_render::paint::dim;
 use nxg_render::{
@@ -50,8 +50,8 @@ use crate::title_bar::{self, Button, ButtonColors, Chrome, Rect, Region};
 use crate::watch::ConfigWatcher;
 use crate::wayland_drop::DropTarget;
 use crate::{
-    appearance, bindings, choice, clipboard, dividers, elevation, icon, inbox, keys, mouse, reload,
-    tab_bar,
+    appearance, bindings, choice, clipboard, dividers, elevation, icon, inbox, keys, mouse,
+    open_url, reload, tab_bar,
 };
 
 /// Events posted to the event loop from background threads.
@@ -168,6 +168,13 @@ struct Session {
     palette: Option<CommandPalette>,
     /// The open search: it takes the keys while its pane has the focus.
     search: Option<Search>,
+    /// The modifiers held, to show links while Ctrl (Cmd) is.
+    link_mods: ModifiersState,
+    /// The pointer is in the window.
+    pointer_inside: bool,
+    /// The link under the pointer while the modifiers to open it are held:
+    /// drawn underlined, with its address.
+    link: Option<(PaneId, Link)>,
     /// Left-button presses, for double and triple clicks.
     clicks: Clicks,
     /// The redraws held while apps on screen are mid-frame (mode 2026),
@@ -326,6 +333,9 @@ impl App {
             bar_pointer: None,
             palette: None,
             search: None,
+            link_mods: ModifiersState::empty(),
+            pointer_inside: false,
+            link: None,
             clicks: Clicks::default(),
             holds: Holds::default(),
             backlog: Vec::new(),
@@ -1099,7 +1109,15 @@ impl ApplicationHandler<UserEvent> for App {
                 session.scale = scale_factor;
                 session.restyle(config);
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+                session.link_mods = self.modifiers;
+                session.update_link();
+            }
+            WindowEvent::CursorLeft { .. } => {
+                session.pointer_inside = false;
+                session.update_link();
+            }
             // One event per file (X11, Windows, macOS).
             WindowEvent::DroppedFile(path) => session.drop_paths([path.as_path()]),
             WindowEvent::MouseWheel { delta, .. } => {
@@ -1143,6 +1161,8 @@ impl ApplicationHandler<UserEvent> for App {
                 } else {
                     session.hover_grid(self.modifiers);
                 }
+                session.pointer_inside = true;
+                session.update_link();
             }
             WindowEvent::Focused(focused) => {
                 if let Some(pane) = tab::focused_mut(&mut session.tabs) {
@@ -1200,6 +1220,13 @@ impl ApplicationHandler<UserEvent> for App {
                 // Any press focuses the pane it lands on and is delivered to it.
                 if tab::focus_pane(&mut session.tabs, id) {
                     session.window.request_redraw();
+                }
+                session.update_link();
+                if let (MouseButton::Left, Some((_, link))) = (button, &session.link) {
+                    if let Err(error) = open_url::open(&link.address) {
+                        eprintln!("nxgterm: cannot open {}: {error}", link.address);
+                    }
+                    return;
                 }
                 let shift = mods.shift_key();
                 let selects = tab::pane_mut(&mut session.tabs, id)
@@ -1600,6 +1627,47 @@ impl Session {
             }
             Under::Nothing => self.set_divider_hover(None),
         }
+    }
+
+    /// Finds the link under the pointer again, after it moved, the
+    /// modifiers changed or the text under it did.
+    fn update_link(&mut self) {
+        let link = self.link_under();
+        if link == self.link {
+            return;
+        }
+        if link.is_some() != self.link.is_some() {
+            self.window.set_cursor(match &link {
+                Some(_) => CursorIcon::Pointer,
+                None => self
+                    .resize_hover
+                    .map(CursorIcon::from)
+                    .or(self.divider_hover.map(mouse::divider_icon))
+                    .unwrap_or_default(),
+            });
+        }
+        self.link = link;
+        self.window.request_redraw();
+    }
+
+    /// The link a left press would open now.
+    fn link_under(&self) -> Option<(PaneId, Link)> {
+        let busy = self.palette.is_some()
+            || self.pointer.capture.is_some()
+            || self.bar_pointer.is_some()
+            || self.resize_hover.is_some();
+        if busy || !self.pointer_inside {
+            return None;
+        }
+        let Under::Pane(id) = self.under() else {
+            return None;
+        };
+        let (col, row) = self.cell_in(id)?;
+        let terminal = &self.tabs.active()?.panes.get(id)?.terminal;
+        mouse::picks_links(terminal.modes(), self.link_mods, MACOS)
+            .then(|| terminal.link_at(col, row))
+            .flatten()
+            .map(|link| (id, link))
     }
 
     /// Shows the resize cursor of a divider along `axis`, or the default.
@@ -2016,6 +2084,7 @@ impl Session {
     fn redraw(&mut self, config: &Config) -> Result<(), Box<dyn Error>> {
         self.sync_window_title();
         self.searching(); // Drops a search whose pane lost the focus.
+        self.update_link(); // The text under the pointer may have changed.
         let band = self.band_shapes(config);
         let Some(tab) = self.tabs.active() else {
             return Ok(());
@@ -2078,6 +2147,25 @@ impl Session {
                 }
                 Some((search.bar(cols, surface), rect.col + covered, rect.row))
             });
+        // The link under the pointer, and where it goes: its text may say
+        // something else.
+        let link = self.link.as_ref().and_then(|(id, link)| {
+            let placed = tab::placements(tab, content);
+            let rect = placed.into_iter().find(|p| p.id == *id)?.rect;
+            let terminal = &tab.panes.get(*id)?.terminal;
+            let surface = command_palette::surface(theme.background, theme.foreground);
+            let label = link_label(&link.address, rect.cols, surface);
+            // At the bottom, or the top when the link is down there.
+            let last = rect.rows.saturating_sub(1);
+            let bottom = terminal.point_at(0, last).line;
+            let at_top = link.span.lines().contains(&bottom);
+            let label_row = if at_top { 0 } else { last };
+            let at = self.grid_layout().at(rect.col, rect.row);
+            let covered = |col, row| row == label_row && col < label.size().cols();
+            let color = theme.foreground;
+            shapes.extend(underlines(terminal, &link.span, at, color, covered));
+            Some((label, rect.col, rect.row + label_row))
+        });
         shapes.extend(band);
         // The IME's preedit and candidate window go at the focused cursor.
         let focused_cursor = tab::placements(tab, content)
@@ -2107,11 +2195,14 @@ impl Session {
                 row: rect.row,
             })
             .or(preedit)
-            .or(searched.as_ref().map(|(terminal, col, row)| Overlay {
-                terminal,
-                col: *col,
-                row: *row,
-            }));
+            .or(link
+                .as_ref()
+                .or(searched.as_ref())
+                .map(|(terminal, col, row)| Overlay {
+                    terminal,
+                    col: *col,
+                    row: *row,
+                }));
         if let Some((col, row)) = focused_cursor {
             let layout = self.grid_layout();
             let (x, y) = layout.origin(u32::from(col), u32::from(row));
@@ -2592,6 +2683,23 @@ fn band_height(integrated: bool, title_bar: &TitleBarConfig, style: &Style, scal
     }
 }
 
+/// The address of a link as a one-row terminal on the color `surface`, at
+/// most `cols` wide: cut with `…` at its end, so the host always shows.
+fn link_label(address: &str, cols: u16, surface: (u8, u8, u8)) -> Terminal {
+    let width = crate::ime::width_of(address).saturating_add(2);
+    let cols = width.min(cols).max(1);
+    let size = TermSize::new(cols, 1).expect("at least one cell");
+    let mut label = Terminal::new(size);
+    let (r, g, b) = surface;
+    let blank = " ".repeat(usize::from(cols));
+    label.advance(format!("\x1b[?25l\x1b[?7l\x1b[48;2;{r};{g};{b}m{blank}\r {address}").as_bytes());
+    // `width_of` measures up to 256 cells.
+    let cut = width > cols || address.chars().count() > 256;
+    let end = if cut { "…" } else { " " };
+    label.advance(format!("\x1b[1;{cols}H{end}").as_bytes());
+    label
+}
+
 /// Lines under the cells of `span` that show in the viewport of `terminal`,
 /// drawn at `layout`; cells (`col`, `row`) that are `covered` are left out.
 fn underlines(
@@ -2916,6 +3024,20 @@ mod tests {
             input_dropped: false,
         };
         (pane, resizes, written)
+    }
+
+    #[test]
+    fn a_link_label_shows_the_address_from_its_start() {
+        let text = |cols| screen_text(&link_label("https://x.org/abc", cols, (1, 2, 3)), 1);
+        assert_eq!(text(80), " https://x.org/abc ");
+        assert_eq!(text(12), " https://x.…");
+        assert_eq!(text(1), "…");
+        let long = link_label(
+            &format!("https://x.org/{}", "a".repeat(900)),
+            300,
+            (0, 0, 0),
+        );
+        assert!(screen_text(&long, 1).ends_with('…'));
     }
 
     #[test]
