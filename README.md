@@ -710,6 +710,7 @@ nxgterm block too.
 27. 0.18.0: faster scrolling and partial repaint on the CPU renderer (released in 0.19.0) ✅
 28. 0.19.0: images inside ngmux, italic text, color emoji ✅
 29. 0.19.1: the tools profile makes Yazi show images inside ngmux ✅
+30. 0.19.2: command line output from WSL keeps its lines aligned on Windows ✅
 
 Planned work is tracked in
 [`openspec/RECOMMENDATIONS.md`](openspec/RECOMMENDATIONS.md).
