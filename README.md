@@ -160,7 +160,8 @@ publishes for the asset, and go to `~/.local/bin`
 safe: installed tools are detected and skipped.
 
 The shell integration adds `zoxide init`, Yazi's `y` wrapper (changes
-directory when Yazi exits) and, on Linux and macOS, `~/.local/bin` on `PATH` to `~/.bashrc`, `~/.zshrc`,
+directory when Yazi exits) and, on Linux and macOS, `~/.local/bin` on `PATH`
+and a `yazi` wrapper that makes its images show inside ngmux, to `~/.bashrc`, `~/.zshrc`,
 `~/.config/fish/conf.d/nxgterm-profile.fish` and the PowerShell profiles,
 between `# >>> nxgterm profile >>>` and `# <<< nxgterm profile <<<` markers.
 
@@ -624,8 +625,10 @@ nxgterm shows inline images from programs such as Yazi, `kitten icat`,
   PNG, RGB and RGBA data, sent directly (chunked, optionally zlib
   compressed), from a file or from a temporary file. Images also
   show through Unicode placeholders, for multiplexers that pass the image
-  data on to the terminal, such as ngmux 0.12.0 or newer. In there, open
-  Yazi with `TERM_PROGRAM=ghostty yazi`: it does not know nxgterm yet.
+  data on to the terminal, such as ngmux 0.12.0 or newer. In there,
+  Yazi does not recognize nxgterm yet: the [tools profile](#tools-profile)
+  takes care of it on Linux and macOS, or open it with
+  `TERM_PROGRAM=ghostty yazi`.
   Animation is not supported.
   Anything printed in the terminal can name a file, so files must be PNG
   (raw pixels only from temporary files made for it), the reply is the same

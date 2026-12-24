@@ -698,10 +698,15 @@ posix_block() {
 	fi
 	if selected yazi; then
 		cat <<'EOF'
+# Yazi does not know nxgterm yet and shows no images inside ngmux, unless it
+# takes the terminal for one that draws them the same way.
+if [ -n "${NGMUX:-}" ] && [ "${TERM_PROGRAM:-}" = nxgterm ]; then
+	function yazi() { TERM_PROGRAM=ghostty command yazi "$@"; }
+fi
 # Yazi: `y` changes to the directory Yazi was in when it exits.
 function y() {
 	local tmp cwd; tmp="$(mktemp -t "yazi-cwd.XXXXXX")"
-	command yazi "$@" --cwd-file="$tmp"
+	yazi "$@" --cwd-file="$tmp"
 	IFS= read -r -d '' cwd < "$tmp"
 	[ "$cwd" != "$PWD" ] && [ -d "$cwd" ] && builtin cd -- "$cwd" || builtin true
 	command rm -f -- "$tmp"
@@ -721,10 +726,17 @@ fish_block() {
 	fi
 	if selected yazi; then
 		cat <<'EOF'
+# Yazi does not know nxgterm yet and shows no images inside ngmux, unless it
+# takes the terminal for one that draws them the same way.
+if set -q NGMUX; and test "$TERM_PROGRAM" = nxgterm
+	function yazi
+		TERM_PROGRAM=ghostty command yazi $argv
+	end
+end
 # Yazi: `y` changes to the directory Yazi was in when it exits.
 function y
 	set tmp (mktemp -t "yazi-cwd.XXXXXX")
-	command yazi $argv --cwd-file="$tmp"
+	yazi $argv --cwd-file="$tmp"
 	if read -z cwd < "$tmp"; and [ "$cwd" != "$PWD" ]; and test -d "$cwd"
 		builtin cd -- "$cwd"
 	end
