@@ -44,6 +44,8 @@ pub enum Action {
     ScrollPageDown,
     ScrollToTop,
     ScrollToBottom,
+    /// Find text in the history of the focused pane.
+    Search,
     Copy,
     Paste,
     SelectAll,
@@ -74,7 +76,7 @@ pub enum Action {
 }
 
 /// Name, title and category of every action, in listing order.
-const ACTIONS: [(Action, &str, &str, Category); 39] = [
+const ACTIONS: [(Action, &str, &str, Category); 40] = [
     (Action::ZoomIn, "zoom_in", "Zoom In", Category::Font),
     (Action::ZoomOut, "zoom_out", "Zoom Out", Category::Font),
     (
@@ -107,6 +109,7 @@ const ACTIONS: [(Action, &str, &str, Category); 39] = [
         "Scroll to Bottom",
         Category::Scrollback,
     ),
+    (Action::Search, "search", "Find", Category::Scrollback),
     (Action::Copy, "copy", "Copy", Category::Clipboard),
     (Action::Paste, "paste", "Paste", Category::Clipboard),
     (
@@ -578,7 +581,7 @@ impl<'de> Visitor<'de> for EntriesVisitor {
 /// macOS, and `CLIPBOARD` is Ctrl+Shift, or Cmd on macOS (Ctrl+C and
 /// Ctrl+V belong to the shell elsewhere). The pane focus and resize chords
 /// use `PRIMARY` too: Ctrl+Left/Right belong to Mission Control on macOS.
-const DEFAULTS: [(&str, Action); 38] = [
+const DEFAULTS: [(&str, Action); 39] = [
     ("PRIMARY+equal", Action::ZoomIn),
     ("PRIMARY+plus", Action::ZoomIn),
     ("PRIMARY+minus", Action::ZoomOut),
@@ -616,6 +619,7 @@ const DEFAULTS: [(&str, Action); 38] = [
     ("CLIPBOARD+c", Action::Copy),
     ("CLIPBOARD+v", Action::Paste),
     ("CLIPBOARD+a", Action::SelectAll),
+    ("CLIPBOARD+f", Action::Search),
     ("shift+insert", Action::Paste),
 ];
 
@@ -872,6 +876,8 @@ mod tests {
         assert_eq!(on("ctrl+shift+c"), Some(Action::Copy));
         assert_eq!(on("ctrl+shift+v"), Some(Action::Paste));
         assert_eq!(on("ctrl+shift+a"), Some(Action::SelectAll));
+        assert_eq!(on("ctrl+shift+f"), Some(Action::Search));
+        assert_eq!(on("ctrl+f"), None, "ctrl+f stays with the shell");
         assert_eq!(on("ctrl+a"), None, "ctrl+a stays with the shell");
         assert_eq!(on("shift+insert"), Some(Action::Paste));
         assert_eq!(on("ctrl+c"), None, "ctrl+c stays an interrupt");
@@ -892,6 +898,7 @@ mod tests {
         assert_eq!(b.action(&chord("cmd+c")), Some(Action::Copy));
         assert_eq!(b.action(&chord("cmd+v")), Some(Action::Paste));
         assert_eq!(b.action(&chord("cmd+a")), Some(Action::SelectAll));
+        assert_eq!(b.action(&chord("cmd+f")), Some(Action::Search));
         assert_eq!(b.action(&chord("ctrl+shift+a")), None);
         assert_eq!(b.action(&chord("shift+insert")), Some(Action::Paste));
         assert_eq!(b.action(&chord("ctrl+shift+c")), None);
@@ -1001,7 +1008,7 @@ mod tests {
 
     #[test]
     fn pane_actions_have_names_titles_and_the_panes_category() {
-        assert_eq!(Action::ALL.len(), 39);
+        assert_eq!(Action::ALL.len(), 40);
         for (action, name, title) in PANE_ACTIONS {
             assert_eq!(action.name(), name);
             assert_eq!(action.title(), title);

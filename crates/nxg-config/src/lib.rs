@@ -157,6 +157,13 @@ backend = "auto"
 # Lines kept after they scroll off the top of the screen; 0 disables it.
 lines = 10000
 
+[images]
+# Let programs show images by naming a file (kitty graphics t=f and t=t)
+# instead of sending the pixels. Anything printed in the terminal can then
+# make nxgterm open a file; the most it learns is whether a path is a PNG.
+# Turn it off if you show untrusted output; images sent directly keep working.
+file_transmission = true
+
 [selection]
 # Select with the left button: drag for characters, double-click for a word,
 # triple-click for a line, Alt+drag for a block. While a program uses the
@@ -190,7 +197,7 @@ inactive_dim = 0.25
 # pageup, pagedown, up, down, left, right, plus, minus, equal.
 #
 # Actions: zoom_in, zoom_out, reset_zoom, scroll_page_up, scroll_page_down,
-# scroll_to_top, scroll_to_bottom, new_tab, close_tab, next_tab, previous_tab,
+# scroll_to_top, scroll_to_bottom, search, new_tab, close_tab, next_tab, previous_tab,
 # goto_tab_1 to goto_tab_9, split_right, split_down, focus_pane_left,
 # focus_pane_right, focus_pane_up, focus_pane_down, resize_pane_left,
 # resize_pane_right, resize_pane_up, resize_pane_down, close_pane, zoom_pane,
@@ -204,7 +211,7 @@ inactive_dim = 0.25
 # The defaults (on macOS the zoom chords use cmd instead of ctrl, copy and
 # paste are cmd+c and cmd+v, and the pane focus and resize chords use cmd
 # instead of ctrl, because ctrl+arrows belong to Mission Control; select_all
-# is cmd+a). On Linux
+# is cmd+a and search is cmd+f). On Linux
 # desktops (KDE, GNOME) ctrl+alt+arrows may switch workspaces: rebind the
 # focus_pane_* chords or free them with "none":
 # "ctrl+equal" = "zoom_in"
@@ -245,6 +252,7 @@ inactive_dim = 0.25
 # "ctrl+shift+v" = "paste"
 # "shift+insert" = "paste"
 # "ctrl+shift+a" = "select_all"
+# "ctrl+shift+f" = "search"
 #
 # Examples:
 # "ctrl+shift+r" = "reload_config"
@@ -264,6 +272,7 @@ pub struct Config {
     pub shell: ShellConfig,
     pub renderer: RendererConfig,
     pub scrollback: ScrollbackConfig,
+    pub images: ImagesConfig,
     pub selection: SelectionConfig,
     pub panes: PanesConfig,
     pub keybindings: KeybindingsConfig,
@@ -486,6 +495,22 @@ pub struct ScrollbackConfig {
 impl Default for ScrollbackConfig {
     fn default() -> Self {
         Self { lines: 10_000 }
+    }
+}
+
+/// `[images]`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ImagesConfig {
+    /// Whether programs may have images read from files.
+    pub file_transmission: bool,
+}
+
+impl Default for ImagesConfig {
+    fn default() -> Self {
+        Self {
+            file_transmission: true,
+        }
     }
 }
 
@@ -1097,6 +1122,8 @@ mod tests {
             args = ["-NoLogo"]
             [renderer]
             backend = "cpu"
+            [images]
+            file_transmission = false
             [scrollback]
             lines = 0
             [selection]
@@ -1117,6 +1144,7 @@ mod tests {
         assert_eq!(config.shell.args, ["-NoLogo"]);
         assert_eq!(config.renderer.backend, Backend::Cpu);
         assert_eq!(config.scrollback.lines, 0);
+        assert!(!config.images.file_transmission);
         assert_eq!(config.selection.copy_on_select, CopyOnSelect::Off);
     }
 

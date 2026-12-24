@@ -4,6 +4,14 @@
 //! pseudo files, and at most [`MAX_DATA`] bytes. A temp file (`t=t`) must
 //! live in a temporary directory and have `tty-graphics-protocol` in its
 //! path, as the spec requires; it is deleted after reading.
+//!
+//! Raw pixels are only read from such temp files: any file is valid raw data,
+//! so a success would tell that it exists, and its size. Elsewhere only PNG
+//! works.
+//!
+//! Any program output can name a file here, so on Windows only paths on a
+//! drive are looked at: merely resolving `\\server\share` would connect to
+//! that server and send it the user's credentials (an NTLM hash).
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -15,6 +23,9 @@ use crate::image::decode::{self, MAX_DATA};
 /// Marker every temp file path must contain.
 const TEMP_MARKER: &str = "tty-graphics-protocol";
 
+/// The `f` key of PNG data; the other formats are raw pixels.
+const PNG: u32 = 100;
+
 /// Reads the file named by the command's base64 payload.
 pub fn read(cmd: &Command) -> Result<Vec<u8>, String> {
     let raw = decode::base64(&cmd.payload).map_err(|e| format!("bad path: {e}"))?;
@@ -22,12 +33,16 @@ pub fn read(cmd: &Command) -> Result<Vec<u8>, String> {
     if !path.is_absolute() {
         return Err("path must be absolute".into());
     }
+    // Before any filesystem call.
+    if cfg!(windows) && !is_on_drive(&path.to_string_lossy()) {
+        return Err("not a path on a drive".into());
+    }
     let canonical = path
         .canonicalize()
         .map_err(|e| format!("cannot open file: {e}"))?;
     let temp = cmd.medium == b't';
-    if temp && !is_temp_file(&canonical) {
-        return Err("temporary file outside a temporary directory".into());
+    if (temp || cmd.format != PNG) && !is_temp_file(&canonical) {
+        return Err("not a temporary file for images".into());
     }
     if is_pseudo_fs(&canonical) {
         return Err("not a regular file".into());
@@ -56,6 +71,13 @@ fn path_from_bytes(raw: Vec<u8>) -> Result<PathBuf, String> {
         return Err("bad path".into());
     }
     Ok(PathBuf::from(text))
+}
+
+/// Whether a Windows `path` starts at a drive (`C:\` or `C:/`), unlike UNC
+/// (`\\server\share`), verbatim (`\\?\`) and device (`\\.\`) paths, with
+/// either slash.
+fn is_on_drive(path: &str) -> bool {
+    matches!(path.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
 }
 
 /// Whether `path` (canonical) is inside a temporary directory and carries
@@ -128,6 +150,28 @@ mod tests {
         assert!(!is_temp_file(&tmp.join("other")));
         let home = Path::new("/definitely/not/tmp/tty-graphics-protocol");
         assert!(!is_temp_file(home));
+    }
+
+    #[test]
+    fn only_drive_paths_are_local_on_windows() {
+        for path in [r"C:\Users\u\a.png", "d:/a.png"] {
+            assert!(is_on_drive(path), "{path}");
+        }
+        for path in [
+            r"\\host\share\a.png",
+            "//host/share/a.png",
+            r"\/host\share\a.png",
+            r"\\?\UNC\host\share\a.png",
+            r"\\?\C:\a.png",
+            r"\\.\pipe\x",
+            r"\??\UNC\host\share\a.png",
+            r"\a.png",
+            "C:a.png",
+            "a.png",
+            "",
+        ] {
+            assert!(!is_on_drive(path), "{path}");
+        }
     }
 
     #[cfg(unix)]

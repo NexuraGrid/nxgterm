@@ -323,6 +323,9 @@ backend = "auto"            # auto | gpu | cpu
 [scrollback]
 lines = 10000               # history kept on the main screen; 0 disables it
 
+[images]
+file_transmission = true    # let programs show images by naming a file
+
 [selection]
 copy_on_select = "primary"  # "primary" (Linux only), "clipboard", "both" or "off"
 
@@ -424,6 +427,7 @@ the defaults are used instead.
 | `Ctrl+Shift+C` (`Cmd+C` on macOS) | `copy`: the selection to the clipboard |
 | `Ctrl+Shift+V` (`Cmd+V` on macOS), `Shift+Insert` | `paste`: the clipboard into the shell |
 | `Ctrl+Shift+A` (`Cmd+A` on macOS) | `select_all`: the whole history and screen |
+| `Ctrl+Shift+F` (`Cmd+F` on macOS) | `search`: find text in the history |
 | (unbound) | `copy_scrollback`: the whole history and screen to the clipboard, keeping the selection |
 | (unbound) | `reload_config`, `equalize_panes` |
 
@@ -436,6 +440,24 @@ with `+` in any order and case, where the key is a character, `f1`-`f24`,
 `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `plus`, `minus`
 or `equal`. Map a default chord to `"none"` to unbind it. Invalid chords and
 unknown actions are reported like any other config error.
+
+### Search
+
+`Ctrl+Shift+F` (`Cmd+F` on macOS) opens a search bar at the top right of the
+focused pane. Typing goes to the nearest match above and shows its position
+(`3/17`); the other matches in view are underlined. Case is ignored unless
+the text has an uppercase letter, and matches run through wrapped lines.
+
+| Key | Action |
+|---|---|
+| `Enter`, `Up` | Older match |
+| `Shift+Enter`, `Down` | Newer match |
+| `Escape`, `Ctrl+Shift+F` | Close, staying where the search went |
+
+The match is a normal selection, so `Ctrl+Shift+C` copies it, also after
+closing. `Ctrl+Shift+V` pastes into the search. Once something is found,
+new output does not move the view while the search is open. In full-screen programs (the alternate
+screen) only the screen is searched.
 
 ### Selection, copy and paste
 
@@ -476,6 +498,22 @@ Files dropped on the window (X11, Wayland, Windows, macOS) paste their
 paths into the focused pane, escaped for the shell (quoted on Windows) and
 followed by a space, so shells and agents such as Claude Code take them as
 arguments.
+
+### Links
+
+Hold `Ctrl` (`Cmd` on macOS) over a link to underline it and see its address,
+and click to open it in the browser or mail program. Both kinds work:
+
+- URLs in the text (`http://` and `https://`), also across wrapped lines and
+  without the punctuation around them.
+- OSC 8 hyperlinks, whose text may differ from the address, as printed by
+  `ls --hyperlink`, `gh` or `cargo`.
+
+Only http, https and mailto addresses open; other OSC 8 links, such as
+`file:` ones, are plain text, since any output can print them. So are web
+addresses with a user name or a host that is not plain ASCII, which can pass
+for another site. While a
+program uses the mouse (Neovim, ngmux, tmux), add `Shift`: `Ctrl+Shift+click`.
 
 ### Command palette
 
@@ -585,6 +623,10 @@ nxgterm shows inline images from programs such as Yazi, `kitten icat`,
   PNG, RGB and RGBA data, sent directly (chunked, optionally zlib
   compressed), from a file or from a temporary file. Unicode placeholders
   (needed inside multiplexers) and animation are not supported yet.
+  Anything printed in the terminal can name a file, so files must be PNG
+  (raw pixels only from temporary files made for it), the reply is the same
+  for every failure, and on Windows only paths on a drive are opened. Turn
+  it off with `[images] file_transmission = false`.
 - Sixel, with sixel scrolling (DECSDM) and the VT340 palette.
 
 Child processes see `TERM_PROGRAM=nxgterm` and the pixel size of the

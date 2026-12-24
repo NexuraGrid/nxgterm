@@ -1,7 +1,7 @@
 //! Terminal state machine: feeds child output through a VT parser into a grid.
 
 use crate::apc::{ApcFilter, Event};
-use crate::cell::{Cell, Color, Flags, Marks, Underline};
+use crate::cell::{Cell, Color, Flags, LinkId, Marks, Underline};
 use crate::image::{ImageStore, Placement, SrcRect};
 use crate::kitty::{self, Graphics};
 use crate::ports::ClipboardKind;
@@ -12,17 +12,20 @@ use unicode_normalization::char::compose;
 use unicode_width::UnicodeWidthChar;
 
 mod edit;
+mod link;
 mod modes;
 mod osc;
 mod osc52;
 mod resize;
 mod screen;
 mod scrollback;
+mod search;
 mod selection;
 #[cfg(test)]
 mod testing;
 mod title;
 
+pub use link::{Link, destination, is_openable};
 pub use modes::Modes;
 use modes::MouseModes;
 use screen::Screen;
@@ -86,6 +89,9 @@ struct State {
     cell: CellPixels,
     images: ImageStore,
     graphics: Graphics,
+    /// Whether images may be read from files. The user's setting, so no
+    /// reset (RIS) by the child touches it.
+    image_files: bool,
     /// The sixel image being received through a DCS string.
     sixel: Option<SixelDecoder>,
     /// Sixel scrolling (DECSDM reset): images go at the cursor and move it.
@@ -124,6 +130,10 @@ struct State {
     reported_colors: ReportedColors,
     /// The directory the shell last reported with OSC 7.
     working_dir: Option<String>,
+    /// The link (OSC 8) of the text being printed. Not part of the pen:
+    /// SGR and DECRC leave it alone.
+    link: Option<LinkId>,
+    links: link::Links,
 }
 
 impl Terminal {
@@ -142,6 +152,7 @@ impl Terminal {
                 cell: CellPixels::default(),
                 images: ImageStore::default(),
                 graphics: Graphics::new(),
+                image_files: true,
                 sixel: None,
                 sixel_scrolling: true,
                 autowrap: true,
@@ -159,6 +170,8 @@ impl Terminal {
                 clipboard: osc52::Requests::default(),
                 reported_colors: ReportedColors::default(),
                 working_dir: None,
+                link: None,
+                links: link::Links::default(),
             },
         }
     }
@@ -264,6 +277,16 @@ impl Terminal {
         self.state.cell
     }
 
+    /// Whether kitty graphics commands may read images from files (on by
+    /// default).
+    pub fn set_image_files(&mut self, allowed: bool) {
+        self.state.image_files = allowed;
+    }
+
+    pub fn image_files(&self) -> bool {
+        self.state.image_files
+    }
+
     /// Stored images and their placements on screen.
     pub fn images(&self) -> &ImageStore {
         &self.state.images
@@ -348,6 +371,7 @@ impl State {
             store: &mut self.images,
             cursor: (u32::from(self.screen.col), i32::from(self.screen.row)),
             cell: self.cell,
+            files: self.image_files,
         };
         let outcome = self.graphics.handle(body, &mut ctx);
         if let Some(reply) = outcome.reply {
@@ -627,14 +651,14 @@ impl vte::Perform for State {
         }
         cells[first] = Cell {
             ch,
-            marks: Marks::default(),
+            marks: Marks::linked(self.link),
             ..pen
         };
         if wide {
             cells[first].flags.insert(Flags::WIDE);
             cells[last] = Cell {
                 ch: ' ',
-                marks: Marks::default(),
+                marks: Marks::linked(self.link),
                 ..pen
             };
             cells[last].flags.insert(Flags::WIDE_SPACER);
@@ -671,6 +695,10 @@ impl vte::Perform for State {
                     self.working_dir = Some(path);
                 }
             }
+            // The address may contain `;`, and vte split it there. It
+            // gives up at 16 pieces: such an address may lack its end.
+            [b"8", ..] if params.len() >= 16 => self.set_link(b""),
+            [b"8", _, uri @ ..] => self.set_link(&uri.join(&b';')),
             [code @ (b"10" | b"11" | b"12"), specs @ ..] => {
                 let code = if *code == b"10" {
                     10

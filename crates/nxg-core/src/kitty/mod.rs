@@ -25,6 +25,8 @@ pub struct Context<'a> {
     /// Cursor column and row.
     pub cursor: (u32, i32),
     pub cell: CellPixels,
+    /// Whether images may be read from files (`t=f`, `t=t`).
+    pub files: bool,
 }
 
 /// What the terminal must do after a command.
@@ -54,6 +56,13 @@ pub struct Graphics {
 
 /// A failed command: an errno-style code plus a message.
 type Failure = (&'static str, String);
+
+/// Why a file transmission failed. The same whatever went wrong (turned
+/// off, missing, unreadable, not an image), so that the reply tells the
+/// program nothing about files that are not images.
+fn file_failure() -> Failure {
+    ("EBADF", "cannot use file".into())
+}
 
 impl Graphics {
     pub fn new() -> Self {
@@ -119,6 +128,9 @@ impl Graphics {
                 let payload = std::mem::take(&mut upload.cmd.payload);
                 upload.append(&payload);
             }
+            b'f' | b't' if !ctx.files => {
+                upload.error = Some("EBADF:file transmission is off".into());
+            }
             b'f' | b't' => match file::read(&upload.cmd) {
                 Ok(data) => upload.data = data,
                 Err(message) => upload.error = Some(format!("EBADF:{message}")),
@@ -163,6 +175,11 @@ impl Upload {
         if cmd.has(b'i') && cmd.has(b'I') && cmd.id != 0 && cmd.number != 0 {
             return reply(cmd, Err(("EINVAL", "both i and I given".into())), None);
         }
+        let from_file = matches!(cmd.medium, b'f' | b't');
+        let fail = |failure| {
+            let failure = if from_file { file_failure() } else { failure };
+            reply(cmd, Err(failure), None)
+        };
         if let Some(error) = self.error.take() {
             let (code, message) = error.split_once(':').unwrap_or(("EINVAL", &error));
             let code = match code {
@@ -170,12 +187,12 @@ impl Upload {
                 "EFBIG" => "EFBIG",
                 _ => "EINVAL",
             };
-            return reply(cmd, Err((code, message.to_owned())), None);
+            return fail((code, message.to_owned()));
         }
         let decoded = decode_image(cmd, std::mem::take(&mut self.data));
         let rgba = match decoded {
             Ok(rgba) => rgba,
-            Err(failure) => return reply(cmd, Err(failure), None),
+            Err(failure) => return fail(failure),
         };
         if cmd.action == b'q' {
             return reply(cmd, Ok(()), None);
@@ -190,7 +207,7 @@ impl Upload {
             .insert(id, cmd.number, rgba.width, rgba.height, rgba.pixels)
         {
             Some(key) => key,
-            None => return reply(cmd, Err(("EFBIG", "image too large".into())), None),
+            None => return fail(("EFBIG", "image too large".into())),
         };
         let advance = (cmd.action == b'T').then(|| place(cmd, key, ctx)).flatten();
         reply(cmd, Ok(()), Some(id)).with_advance(advance)
@@ -405,6 +422,7 @@ mod tests {
         graphics: Graphics,
         store: ImageStore,
         cursor: (u32, i32),
+        files: bool,
     }
 
     impl Fixture {
@@ -413,6 +431,7 @@ mod tests {
                 graphics: Graphics::new(),
                 store: ImageStore::default(),
                 cursor: (0, 0),
+                files: true,
             }
         }
 
@@ -425,6 +444,7 @@ mod tests {
                 store: &mut self.store,
                 cursor: self.cursor,
                 cell: CELL,
+                files: self.files,
             };
             self.graphics.handle(body, &mut ctx)
         }
@@ -661,7 +681,8 @@ mod tests {
 
     #[test]
     fn file_transmission_reads_regular_files() {
-        let dir = std::env::temp_dir().join(format!("nxg-kitty-{}", std::process::id()));
+        let name = format!("tty-graphics-protocol-nxg-kitty-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("img.rgba");
         std::fs::write(&path, [1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
@@ -679,6 +700,68 @@ mod tests {
             encode_base64(dir.to_string_lossy().as_bytes())
         ));
         assert!(dir_reply.starts_with("\x1b_Gi=2;EBADF:"), "{dir_reply:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn png_files_are_read_from_anywhere() {
+        let path = std::env::temp_dir().join(format!("nxg-png-{}", std::process::id()));
+        std::fs::write(&path, encode_png(1, 1, &[1, 2, 3, 255])).unwrap();
+        let encoded = encode_base64(path.to_string_lossy().as_bytes());
+        let mut f = Fixture::new();
+        let reply = f.reply(&format!("i=1,t=f,f=100;{encoded}"));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(reply, "\x1b_Gi=1;OK\x1b\\");
+        assert_eq!(f.store.by_id(1).unwrap().pixel(0, 0), [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn file_transmission_can_be_turned_off() {
+        let name = format!("tty-graphics-protocol-off-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, [1, 2, 3, 4]).unwrap();
+        let encoded = encode_base64(path.to_string_lossy().as_bytes());
+        let mut f = Fixture::new();
+        f.files = false;
+        for medium in ["f", "t"] {
+            let reply = f.reply(&format!("i=1,t={medium},s=1,v=1;{encoded}"));
+            assert_eq!(reply, "\x1b_Gi=1;EBADF:cannot use file\x1b\\");
+        }
+        assert!(f.store.is_empty());
+        assert!(path.exists(), "nothing touched the file");
+        std::fs::remove_file(&path).unwrap();
+        let direct = f.reply(&format!("i=1,s=1,v=1;{}", rgba(1, [1; 4])));
+        assert_eq!(direct, "\x1b_Gi=1;OK\x1b\\", "direct data still works");
+    }
+
+    /// The reply must not tell a program what is on the disk.
+    #[test]
+    fn failed_file_transmissions_all_get_the_same_reply() {
+        let dir = std::env::temp_dir().join(format!("nxg-oracle-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = dir.join("notes.txt");
+        std::fs::write(&text, b"not an image").unwrap();
+        let missing = dir.join("missing.txt");
+        let mut f = Fixture::new();
+        let mut ask = |keys: &str, path: &std::path::Path| {
+            let path = encode_base64(path.to_string_lossy().as_bytes());
+            f.reply(&format!("i=1,{keys};{path}"))
+        };
+        let expected = "\x1b_Gi=1;EBADF:cannot use file\x1b\\";
+        for keys in [
+            "a=q,t=f,f=100",
+            "a=t,t=f,f=32,s=900,v=900",
+            "a=t,t=f,f=7",
+            // Raw data that fits the file would tell it exists.
+            "a=q,t=f,f=24,s=1,v=1",
+            "a=t,t=f,s=1,v=1,O=2,S=4",
+            "a=t,t=f,f=100,o=z",
+            "a=t,t=t,f=100",
+        ] {
+            for path in [&text, &missing, &dir] {
+                assert_eq!(ask(keys, path), expected, "{keys} {path:?}");
+            }
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

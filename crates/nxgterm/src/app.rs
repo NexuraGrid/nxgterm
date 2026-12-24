@@ -16,7 +16,8 @@ use nxg_config::{
 use nxg_core::fallback::{self, Init};
 use nxg_core::mouse::{MouseAction, MouseButton, MouseEvent};
 use nxg_core::ports::{ChildProcess, Clipboard, ClipboardKind, PtyControl, RenderError, Renderer};
-use nxg_core::{CellPixels, ReportedColors, TermSize, Terminal, WinSize};
+use nxg_core::selection::Span;
+use nxg_core::{CellPixels, Link, ReportedColors, TermSize, Terminal, WinSize};
 use nxg_pty::ShellCommand;
 use nxg_render::paint::dim;
 use nxg_render::{
@@ -40,6 +41,7 @@ use crate::inbox::{Consumer, Producer, Push};
 use crate::input::{self, Dropped, Input};
 use crate::mouse::{Capture, Clicks, Drag, Pointer, ViewportScroll, Wheel, WheelAction};
 use crate::panes::{Axis, DividerPath, PaneId, SplitError};
+use crate::search::{self, Search};
 use crate::sync::Holds;
 use crate::tab::{self, Exit, PaneCommand, PaneIds, Tab, Under};
 use crate::tabs::{TabId, Tabs};
@@ -48,8 +50,8 @@ use crate::title_bar::{self, Button, ButtonColors, Chrome, Rect, Region};
 use crate::watch::ConfigWatcher;
 use crate::wayland_drop::DropTarget;
 use crate::{
-    appearance, bindings, choice, clipboard, dividers, elevation, icon, inbox, keys, mouse, reload,
-    tab_bar,
+    appearance, bindings, choice, clipboard, dividers, elevation, icon, inbox, keys, mouse,
+    open_url, reload, tab_bar,
 };
 
 /// Events posted to the event loop from background threads.
@@ -164,6 +166,15 @@ struct Session {
     /// The command palette, while it is open: it takes the keys and the
     /// clicks, and is drawn over the grid.
     palette: Option<CommandPalette>,
+    /// The open search: it takes the keys while its pane has the focus.
+    search: Option<Search>,
+    /// The modifiers held, to show links while Ctrl (Cmd) is.
+    link_mods: ModifiersState,
+    /// The pointer is in the window.
+    pointer_inside: bool,
+    /// The link under the pointer while the modifiers to open it are held:
+    /// drawn underlined, with its address.
+    link: Option<(PaneId, Link)>,
     /// Left-button presses, for double and triple clicks.
     clicks: Clicks,
     /// The redraws held while apps on screen are mid-frame (mode 2026),
@@ -321,6 +332,10 @@ impl App {
             divider_hover: None,
             bar_pointer: None,
             palette: None,
+            search: None,
+            link_mods: ModifiersState::empty(),
+            pointer_inside: false,
+            link: None,
             clicks: Clicks::default(),
             holds: Holds::default(),
             backlog: Vec::new(),
@@ -541,6 +556,10 @@ impl App {
             return;
         }
         let action = bindings::resolve(&self.bindings, &event.logical_key, self.modifiers);
+        if self.session.as_mut().is_some_and(Session::searching) {
+            self.search_key(event, action);
+            return;
+        }
         if let Some(action) = action {
             if self.perform(action) {
                 return;
@@ -567,6 +586,63 @@ impl App {
         }
     }
 
+    /// Opens a search of the focused pane, or closes the open one.
+    fn toggle_search(&mut self) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let open = session.searching();
+        let focused = session.focused_id().zip(tab::focused(&session.tabs));
+        session.search = focused
+            .filter(|_| !open)
+            .map(|(id, pane)| Search::new(id, &pane.terminal));
+        session.window.request_redraw();
+    }
+
+    /// Handles a key press while a search is open: nothing reaches the
+    /// pty. Bound actions still run, except that pasting goes to the query.
+    fn search_key(&mut self, event: &KeyEvent, action: Option<Action>) {
+        match action {
+            Some(Action::Paste) => match self.clipboard.get_text(ClipboardKind::Clipboard) {
+                Ok(text) => {
+                    let line = text.lines().next().unwrap_or_default();
+                    self.search_input(command_palette::Input::Text(line.to_owned()));
+                }
+                Err(error) => eprintln!("nxgterm: {error}"),
+            },
+            Some(action) => {
+                self.perform(action);
+            }
+            None => {
+                let text = event.text.as_deref();
+                let input = command_palette::input(&event.logical_key, text, self.modifiers);
+                if let Some(input) = input {
+                    self.search_input(input);
+                }
+            }
+        }
+    }
+
+    /// Gives `input` to the open search and shows what it found.
+    fn search_input(&mut self, input: command_palette::Input) {
+        let shift = self.modifiers.shift_key();
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let Some(search) = &mut session.search else {
+            return;
+        };
+        let Some(pane) = tab::pane_mut(&mut session.tabs, search.pane) else {
+            return;
+        };
+        match search.handle(input, shift, &mut pane.terminal) {
+            search::Outcome::Close => session.search = None,
+            search::Outcome::Redraw => {}
+            search::Outcome::Ignore => return,
+        }
+        session.window.request_redraw();
+    }
+
     /// Handles input method events: the preedit is drawn at the cursor and
     /// committed text is typed into the focused pane (or the palette).
     fn ime(&mut self, ime: Ime) {
@@ -579,7 +655,7 @@ impl App {
                 let preedit = Preedit::new(&text, caret.map(|(start, _)| start));
                 let composing = preedit.is_some();
                 session.preedit.update(session.focused_id(), preedit);
-                if composing {
+                if composing && !session.searching() {
                     session.scroll_viewport(ViewportScroll::Bottom);
                 }
                 session.window.request_redraw();
@@ -595,6 +671,10 @@ impl App {
                         let outcome = palette.handle(input, rows);
                         self.palette_done(outcome);
                     }
+                    return;
+                }
+                if session.searching() {
+                    self.search_input(command_palette::Input::Text(text));
                     return;
                 }
                 session.scroll_viewport(ViewportScroll::Bottom);
@@ -622,6 +702,10 @@ impl App {
             }
             Action::CommandPalette => {
                 self.toggle_palette();
+                return true;
+            }
+            Action::Search => {
+                self.toggle_search();
                 return true;
             }
             Action::Copy => {
@@ -694,6 +778,7 @@ impl App {
             | Action::SelectAll
             | Action::CopyScrollback
             | Action::CommandPalette
+            | Action::Search
             | Action::ZoomIn
             | Action::ZoomOut
             | Action::ResetZoom
@@ -879,6 +964,12 @@ impl App {
             if changes.panes {
                 session.window.request_redraw();
             }
+            if changes.images {
+                let allowed = new.images.file_transmission;
+                for tab in session.tabs.iter_mut() {
+                    tab.each_mut(|pane| pane.terminal.set_image_files(allowed));
+                }
+            }
             if changes.scrollback {
                 for tab in session.tabs.iter_mut() {
                     tab.each_mut(|pane| pane.terminal.set_scrollback_limit(new.scrollback.lines));
@@ -1018,7 +1109,15 @@ impl ApplicationHandler<UserEvent> for App {
                 session.scale = scale_factor;
                 session.restyle(config);
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+                session.link_mods = self.modifiers;
+                session.update_link();
+            }
+            WindowEvent::CursorLeft { .. } => {
+                session.pointer_inside = false;
+                session.update_link();
+            }
             // One event per file (X11, Windows, macOS).
             WindowEvent::DroppedFile(path) => session.drop_paths([path.as_path()]),
             WindowEvent::MouseWheel { delta, .. } => {
@@ -1062,6 +1161,8 @@ impl ApplicationHandler<UserEvent> for App {
                 } else {
                     session.hover_grid(self.modifiers);
                 }
+                session.pointer_inside = true;
+                session.update_link();
             }
             WindowEvent::Focused(focused) => {
                 if let Some(pane) = tab::focused_mut(&mut session.tabs) {
@@ -1119,6 +1220,13 @@ impl ApplicationHandler<UserEvent> for App {
                 // Any press focuses the pane it lands on and is delivered to it.
                 if tab::focus_pane(&mut session.tabs, id) {
                     session.window.request_redraw();
+                }
+                session.update_link();
+                if let (MouseButton::Left, Some((_, link))) = (button, &session.link) {
+                    if let Err(error) = open_url::open(&link.address) {
+                        eprintln!("nxgterm: cannot open {}: {error}", link.address);
+                    }
+                    return;
                 }
                 let shift = mods.shift_key();
                 let selects = tab::pane_mut(&mut session.tabs, id)
@@ -1336,7 +1444,14 @@ impl Session {
             return false;
         };
         let now = Instant::now();
+        // Output shows the live screen again, except while searching the
+        // history: there the view stays on what was found.
+        let search = self.search.as_ref().filter(|s| s.pane == id);
+        let held = search.and_then(|s| s.held_top(&pane.terminal));
         let Parsed { advanced, more } = pane.parse(scrollback, budget, now);
+        if let Some(top) = held {
+            pane.terminal.scroll_display_to(top);
+        }
         if !advanced {
             return more;
         }
@@ -1513,6 +1628,49 @@ impl Session {
         }
     }
 
+    /// Finds the link under the pointer again, after it moved, the
+    /// modifiers changed or the text under it did.
+    fn update_link(&mut self) {
+        let link = self.link_under();
+        if link == self.link {
+            return;
+        }
+        if link.is_some() != self.link.is_some() {
+            self.window.set_cursor(match &link {
+                Some(_) => CursorIcon::Pointer,
+                None => self
+                    .resize_hover
+                    .map(CursorIcon::from)
+                    .or(self.divider_hover.map(mouse::divider_icon))
+                    .unwrap_or_default(),
+            });
+        }
+        self.link = link;
+        self.window.request_redraw();
+    }
+
+    /// The link a left press would open now.
+    fn link_under(&self) -> Option<(PaneId, Link)> {
+        let busy = self.palette.is_some()
+            || self.pointer.capture.is_some()
+            || self.bar_pointer.is_some()
+            || self.resize_hover.is_some()
+            // The composed text takes the place of the address label.
+            || self.preedit.preedit(self.focused_id()).is_some();
+        if busy || !self.pointer_inside {
+            return None;
+        }
+        let Under::Pane(id) = self.under() else {
+            return None;
+        };
+        let (col, row) = self.cell_in(id)?;
+        let terminal = &self.tabs.active()?.panes.get(id)?.terminal;
+        mouse::picks_links(terminal.modes(), self.link_mods, MACOS)
+            .then(|| terminal.link_at(col, row))
+            .flatten()
+            .map(|link| (id, link))
+    }
+
     /// Shows the resize cursor of a divider along `axis`, or the default.
     fn set_divider_hover(&mut self, axis: Option<Axis>) {
         if axis != self.divider_hover {
@@ -1666,6 +1824,14 @@ impl Session {
         }
         self.sync_grid_size();
         self.window.request_redraw();
+    }
+
+    /// Whether a search is open. One whose pane lost the focus (or closed)
+    /// ends here.
+    fn searching(&mut self) -> bool {
+        let focused = self.focused_id();
+        self.search.take_if(|s| Some(s.pane) != focused);
+        self.search.is_some()
     }
 
     /// The focused pane of the active tab.
@@ -1918,6 +2084,8 @@ impl Session {
 
     fn redraw(&mut self, config: &Config) -> Result<(), Box<dyn Error>> {
         self.sync_window_title();
+        self.searching(); // Drops a search whose pane lost the focus.
+        self.update_link(); // The text under the pointer may have changed.
         let band = self.band_shapes(config);
         let Some(tab) = self.tabs.active() else {
             return Ok(());
@@ -1955,6 +2123,50 @@ impl Session {
             width,
             color,
         );
+        // The search bar goes at the top right of its pane, and a line
+        // under every match in view.
+        let searched = self
+            .search
+            .as_ref()
+            .filter(|_| palette.is_none())
+            .and_then(|search| {
+                let placed = tab::placements(tab, content);
+                let rect = placed.into_iter().find(|p| p.id == search.pane)?.rect;
+                let terminal = &tab.panes.get(search.pane)?.terminal;
+                let cols = Search::bar_cols(rect.cols);
+                let surface = command_palette::surface(theme.background, theme.foreground);
+                let covered = rect.cols - cols;
+                let at = self.grid_layout().at(rect.col, rect.row);
+                for span in terminal.search_viewport(search.query()) {
+                    shapes.extend(underlines(
+                        terminal,
+                        &span,
+                        at,
+                        theme.ansi[3],
+                        |col, row| row == 0 && col >= covered,
+                    ));
+                }
+                Some((search.bar(cols, surface), rect.col + covered, rect.row))
+            });
+        // The link under the pointer, and where it goes: its text may say
+        // something else.
+        let link = self.link.as_ref().and_then(|(id, link)| {
+            let placed = tab::placements(tab, content);
+            let rect = placed.into_iter().find(|p| p.id == *id)?.rect;
+            let terminal = &tab.panes.get(*id)?.terminal;
+            let surface = command_palette::surface(theme.background, theme.foreground);
+            let label = link_label(&link.address, rect.cols, surface);
+            // At the bottom, or the top when the link is down there.
+            let last = rect.rows.saturating_sub(1);
+            let bottom = terminal.point_at(0, last).line;
+            let at_top = link.span.lines().contains(&bottom);
+            let label_row = if at_top { 0 } else { last };
+            let at = self.grid_layout().at(rect.col, rect.row);
+            let covered = |col, row| row == label_row && col < label.size().cols();
+            let color = theme.foreground;
+            shapes.extend(underlines(terminal, &link.span, at, color, covered));
+            Some((label, rect.col, rect.row + label_row))
+        });
         shapes.extend(band);
         // The IME's preedit and candidate window go at the focused cursor.
         let focused_cursor = tab::placements(tab, content)
@@ -1983,7 +2195,15 @@ impl Session {
                 col: rect.col,
                 row: rect.row,
             })
-            .or(preedit);
+            .or(preedit)
+            .or(link
+                .as_ref()
+                .or(searched.as_ref())
+                .map(|(terminal, col, row)| Overlay {
+                    terminal,
+                    col: *col,
+                    row: *row,
+                }));
         if let Some((col, row)) = focused_cursor {
             let layout = self.grid_layout();
             let (x, y) = layout.origin(u32::from(col), u32::from(row));
@@ -2299,6 +2519,7 @@ fn spawn_pane(
         terminal.set_cell_pixels(cell.width, cell.height);
     }
     terminal.set_scrollback_limit(config.scrollback.lines);
+    terminal.set_image_files(config.images.file_transmission);
     let palette = appearance::palette(&config.colors.resolve());
     terminal.set_reported_colors(reported_colors(&palette));
     let shell_env = env::var("SHELL").ok();
@@ -2379,6 +2600,7 @@ fn advance_guarded(
     fresh.set_cell_pixels(cell.width, cell.height);
     fresh.set_scrollback_limit(scrollback);
     fresh.set_reported_colors(terminal.reported_colors());
+    fresh.set_image_files(terminal.image_files());
     fresh.advance(notice.as_bytes());
     *terminal = fresh;
     outcome
@@ -2460,6 +2682,77 @@ fn band_height(integrated: bool, title_bar: &TitleBarConfig, style: &Style, scal
     } else {
         0
     }
+}
+
+/// The address of a link as a one-row terminal on the color `surface`, at
+/// most `cols` wide. One that does not fit is cut at its end; when not even
+/// the host (or mail recipient) fits, only its end shows, which says whose it
+/// is.
+fn link_label(address: &str, cols: u16, surface: (u8, u8, u8)) -> Terminal {
+    let cols = cols.max(1);
+    let room = usize::from(cols.saturating_sub(2));
+    let count = address.chars().count();
+    // The address is ASCII up to the end of the host.
+    let host = nxg_core::terminal::destination(address).unwrap_or(address);
+    let host_end = host.as_ptr() as usize - address.as_ptr() as usize + host.len();
+    // `width_of` measures up to 256 cells.
+    let fits = count <= 256 && usize::from(crate::ime::width_of(address)) <= room;
+    let text = if fits {
+        address.to_owned()
+    } else if host_end < room {
+        let mut text = String::new();
+        let mut used = 1; // The ellipsis.
+        for ch in address.chars() {
+            used += usize::from(crate::ime::width_of(&ch.to_string()));
+            if used > room {
+                break;
+            }
+            text.push(ch);
+        }
+        text + "…"
+    } else {
+        let tail = host.chars().rev().take(room.saturating_sub(1));
+        let tail: Vec<char> = tail.collect();
+        std::iter::once('…').chain(tail.into_iter().rev()).collect()
+    };
+    let width = crate::ime::width_of(&text).saturating_add(2).min(cols);
+    let mut label = Terminal::new(TermSize::new(width, 1).expect("at least one cell"));
+    let (r, g, b) = surface;
+    let blank = " ".repeat(usize::from(width));
+    label.advance(format!("\x1b[?25l\x1b[?7l\x1b[48;2;{r};{g};{b}m{blank}\r {text}").as_bytes());
+    label
+}
+
+/// Lines under the cells of `span` that show in the viewport of `terminal`,
+/// drawn at `layout`; cells (`col`, `row`) that are `covered` are left out.
+fn underlines(
+    terminal: &Terminal,
+    span: &Span,
+    layout: Layout,
+    color: u32,
+    covered: impl Fn(u16, u16) -> bool,
+) -> Vec<Shape> {
+    let size = terminal.size();
+    let (width, height) = (layout.cell.width, layout.cell.height);
+    let thick = (height / 10).max(1);
+    let mut shapes = Vec::new();
+    for row in 0..size.rows() {
+        let line = terminal.point_at(0, row).line;
+        let cols = span.cols_on(line, size.cols()).unwrap_or(0..0);
+        let cols = cols.start..cols.clone().find(|&c| covered(c, row)).unwrap_or(cols.end);
+        if cols.is_empty() {
+            continue;
+        }
+        let (x, y) = layout.origin(u32::from(cols.start), u32::from(row));
+        shapes.push(Shape::Rect {
+            x: x as i32,
+            y: (y + height - thick) as i32,
+            width: u32::from(cols.end - cols.start) * width,
+            height: thick,
+            color,
+        });
+    }
+    shapes
 }
 
 /// The renderer's cells inset by `padding` pixels. Takes the subtrait\n/// object directly: upcasting to `&dyn Renderer` needs Rust 1.86.
@@ -2757,6 +3050,70 @@ mod tests {
     }
 
     #[test]
+    fn a_link_label_always_shows_the_end_of_the_host() {
+        let text = |address: &str, cols| {
+            let label = link_label(address, cols, (1, 2, 3));
+            assert!(label.size().cols() <= cols);
+            screen_text(&label, 1)
+        };
+        let short = "https://x.org/abc";
+        assert_eq!(text(short, 80), " https://x.org/abc ");
+        assert_eq!(text(short, 19), " https://x.org/abc ");
+        assert_eq!(text(short, 18), " https://x.org/a… ");
+        assert_eq!(text(short, 12), " …x.org ");
+        let long = format!(
+            "https://accounts.google.com.{}.evil.example/x",
+            "a".repeat(80)
+        );
+        assert!(text(&long, 80).ends_with("aaa.evil.example "));
+        let path = format!("https://x.org/{}", "a".repeat(900));
+        assert_eq!(text(&path, 300).trim_end().chars().last(), Some('…'));
+        assert!(text(&path, 300).starts_with(" https://x.org/aaa"));
+        let mail = format!("mailto:boss@evil.example?body={}good.com", "a".repeat(80));
+        assert!(text(&mail, 80).starts_with(" mailto:boss@evil.example?body=aaa"));
+        assert_eq!(text(&mail, 15), " …evil.example ");
+        for cols in 1..30 {
+            text(short, cols);
+            text("mailto:a@b.c", cols);
+        }
+    }
+
+    #[test]
+    fn matches_are_underlined_where_they_show_and_not_covered() {
+        let mut terminal = Terminal::new(size(4, 2));
+        terminal.advance(b"zabcde"); // zabc|de
+        let layout = Layout {
+            cell: CellSize {
+                width: 10,
+                height: 20,
+            },
+            padding: 0,
+            left: 0,
+            top: 0,
+        };
+        let span = terminal.search("abcd")[0];
+        let rects = |covered: fn(u16, u16) -> bool| -> Vec<_> {
+            underlines(&terminal, &span, layout, 7, covered)
+                .into_iter()
+                .map(|shape| match shape {
+                    Shape::Rect {
+                        x,
+                        y,
+                        width,
+                        height,
+                        color: 7,
+                    } => (x, y, width, height),
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        };
+        assert_eq!(rects(|_, _| false), [(10, 18, 30, 2), (0, 38, 10, 2)]);
+        let bar = |col, row| row == 0 && col >= 3;
+        assert_eq!(rects(bar), [(10, 18, 20, 2), (0, 38, 10, 2)]);
+        assert_eq!(rects(|_, row| row == 0), [(0, 38, 10, 2)]);
+    }
+
+    #[test]
     fn frame_retries_are_bounded_and_start_over_after_a_resize() {
         let mut retries = FrameRetries::default();
         for _ in 0..MAX_FRAME_RETRIES {
@@ -2849,6 +3206,7 @@ mod tests {
         terminal.set_cell_pixels(9, 18);
         let colors = reported_colors(&Palette::default());
         terminal.set_reported_colors(colors);
+        terminal.set_image_files(false);
         terminal.advance(b"old\x1b[?1049h\x1b[?2026h");
         let mut recoveries = Recoveries::default();
         let now = Instant::now();
@@ -2864,6 +3222,7 @@ mod tests {
             colors,
             "the window's colors stay"
         );
+        assert!(!terminal.image_files(), "the user's setting stays");
         assert!(!terminal.synchronized(), "a fresh terminal holds no frame");
         let screen = screen_text(&terminal, 3);
         assert!(

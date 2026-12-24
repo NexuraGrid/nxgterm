@@ -603,6 +603,15 @@ mod tests {
     }
 
     #[test]
+    fn ris_does_not_turn_image_files_back_on() {
+        let mut t = term(5, 2);
+        assert!(t.image_files());
+        t.set_image_files(false);
+        t.advance(b"\x1bc");
+        assert!(!t.image_files());
+    }
+
+    #[test]
     fn ris_resets_the_mouse_modes() {
         let mut t = term(5, 2);
         t.advance(b"\x1b[?1003;1006;1015h\x1b[?1007l\x1bc");

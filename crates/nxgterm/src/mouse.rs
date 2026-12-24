@@ -232,6 +232,17 @@ pub fn selects(modes: Modes, shift: bool) -> bool {
     modes.mouse_tracking == MouseTracking::Off || shift
 }
 
+/// Whether the pointer picks links with `mods` held: Ctrl (Cmd on macOS),
+/// plus Shift where [`selects`] needs it. Alt is for block selections.
+pub fn picks_links(modes: Modes, mods: ModifiersState, macos: bool) -> bool {
+    let held = if macos {
+        mods.super_key()
+    } else {
+        mods.control_key()
+    };
+    held && !mods.alt_key() && selects(modes, mods.shift_key())
+}
+
 /// Lines to scroll the viewport while a selection is dragged to window
 /// height `y`: one back above the grid, one forward below it.
 pub fn drag_scroll(layout: Layout, size: TermSize, y: f64) -> i32 {
@@ -446,6 +457,18 @@ mod tests {
             row: 2,
             mods: MouseMods::default(),
         }
+    }
+
+    #[test]
+    fn links_need_ctrl_and_shift_too_while_the_program_has_the_mouse() {
+        let (ctrl, shift) = (ModifiersState::CONTROL, ModifiersState::SHIFT);
+        assert!(picks_links(main(), ctrl, false));
+        assert!(!picks_links(main(), ModifiersState::empty(), false));
+        assert!(!picks_links(main(), ctrl | ModifiersState::ALT, false));
+        assert!(!picks_links(reporting(), ctrl, false));
+        assert!(picks_links(reporting(), ctrl | shift, false));
+        assert!(picks_links(main(), ModifiersState::SUPER, true));
+        assert!(!picks_links(main(), ctrl, true));
     }
 
     #[test]

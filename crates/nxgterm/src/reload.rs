@@ -16,6 +16,8 @@ pub struct Changes {
     pub blur: bool,
     /// The scrollback limit changed: apply it to the terminal.
     pub scrollback: bool,
+    /// `[images]` changed: apply it to the terminal.
+    pub images: bool,
     /// `[keybindings]` changed: rebuild the bindings.
     pub keybindings: bool,
     /// `[panes]` changed: draw the next frame with the new look.
@@ -36,6 +38,7 @@ pub fn diff(old: &Config, new: &Config) -> Changes {
         || old.window.opacity != new.window.opacity;
     let blur = old.window.blur != new.window.blur;
     let scrollback = old.scrollback != new.scrollback;
+    let images = old.images != new.images;
     let keybindings = old.keybindings != new.keybindings;
     let panes = old.panes != new.panes;
     let mut on_restart = Vec::new();
@@ -57,6 +60,7 @@ pub fn diff(old: &Config, new: &Config) -> Changes {
         restyle,
         blur,
         scrollback,
+        images,
         keybindings,
         panes,
         on_restart,
@@ -168,6 +172,13 @@ mod tests {
     fn the_scrollback_limit_applies_live() {
         let changes = with(|c| c.scrollback.lines = 5);
         assert!(changes.scrollback && !changes.restyle);
+        assert!(changes.on_restart.is_empty());
+    }
+
+    #[test]
+    fn image_settings_apply_live() {
+        let changes = with(|c| c.images.file_transmission = false);
+        assert!(changes.images && !changes.restyle);
         assert!(changes.on_restart.is_empty());
     }
 

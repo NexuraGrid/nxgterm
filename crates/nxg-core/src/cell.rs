@@ -105,11 +105,30 @@ pub enum Underline {
 /// follow a cell's char, in input order. It holds at most
 /// [`Marks::CAPACITY`]; further marks are dropped. Each mark is packed in
 /// three bytes (a char fits in 21 bits) so that a cell stays small.
+///
+/// The last slot of a linked cell holds its [`LinkId`] instead of a mark,
+/// for the same reason; see [`Cell::link`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Marks([[u8; 3]; Marks::CAPACITY]);
 
+/// Names an address in the terminal's table of links.
+pub type LinkId = u16;
+
+/// The third byte of a slot that holds a [`LinkId`]; higher than that of
+/// any char.
+const LINK_TAG: u8 = 0x80;
+
 impl Marks {
     pub const CAPACITY: usize = 2;
+
+    /// No marks, on a cell that links to `link`.
+    pub(crate) fn linked(link: Option<LinkId>) -> Self {
+        let mut marks = Self::default();
+        if let Some([a, b]) = link.map(LinkId::to_le_bytes) {
+            marks.0[Self::CAPACITY - 1] = [a, b, LINK_TAG];
+        }
+        marks
+    }
 
     /// Appends `mark`; returns `false` (dropping it) when full.
     pub fn push(&mut self, mark: char) -> bool {
@@ -124,7 +143,7 @@ impl Marks {
     pub fn iter(self) -> impl Iterator<Item = char> {
         self.0
             .into_iter()
-            .take_while(|slot| *slot != [0; 3])
+            .take_while(|slot| *slot != [0; 3] && slot[2] != LINK_TAG)
             .filter_map(|[a, b, c]| char::from_u32(u32::from_le_bytes([a, b, c, 0])))
     }
 
@@ -184,6 +203,12 @@ pub fn repair_wide(row: &mut [Cell]) {
 }
 
 impl Cell {
+    /// The link the cell belongs to, if any.
+    pub fn link(&self) -> Option<LinkId> {
+        let [a, b, tag] = self.marks.0[Marks::CAPACITY - 1];
+        (tag == LINK_TAG).then(|| LinkId::from_le_bytes([a, b]))
+    }
+
     /// Turns either half of a wide pair into a plain blank, keeping colors.
     pub fn unwide(&mut self) {
         self.ch = ' ';
@@ -196,6 +221,26 @@ impl Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_linked_cell_keeps_one_mark_beside_its_link() {
+        for link in [0, 7, u16::MAX] {
+            let mut cell = Cell {
+                marks: Marks::linked(Some(link)),
+                ..Cell::default()
+            };
+            assert_eq!(cell.link(), Some(link));
+            assert!(cell.marks.is_empty());
+            assert_eq!(cell.marks.iter().count(), 0);
+            assert!(cell.marks.push('\u{10ffff}'));
+            assert!(!cell.marks.push('\u{0301}'), "the other slot is the link");
+            assert_eq!(cell.marks.iter().collect::<String>(), "\u{10ffff}");
+            assert_eq!(cell.link(), Some(link));
+        }
+        let mut cell = Cell::default();
+        assert!(cell.marks.push('\u{0301}') && cell.marks.push('\u{10ffff}'));
+        assert_eq!(cell.link(), None);
+    }
 
     #[test]
     fn flags_insert_and_remove() {
