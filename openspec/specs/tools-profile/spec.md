@@ -165,7 +165,11 @@ duplicate shell integration and MUST report unchanged files as up to date.
 Unless disabled, when zoxide or Yazi is selected the scripts MUST write a
 block delimited by `# >>> nxgterm profile >>>` and `# <<< nxgterm profile <<<`
 containing `zoxide init`, Yazi's `y` wrapper (changes directory when Yazi
-exits) and, on Linux and macOS, the bin directory on `PATH`. Targets SHALL be
+exits) and, on Linux and macOS, the bin directory on `PATH` and a `yazi`
+wrapper. Only when the shell starts inside ngmux (`NGMUX` set) in nxgterm, it
+MUST run Yazi with `TERM_PROGRAM=ghostty`, without changing the variable of
+the shell; a `yazi` function of the user MUST be kept, and `y`
+MUST skip it, since it may call `y`. Targets SHALL be
 `~/.bashrc` and `${ZDOTDIR:-~}/.zshrc` (when present or the login shell),
 `~/.config/fish/conf.d/nxgterm-profile.fish` (when fish exists), and the
 PowerShell profiles `Documents\WindowsPowerShell\profile.ps1` and, when
