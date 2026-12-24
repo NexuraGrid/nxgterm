@@ -38,3 +38,4 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 - L9 (user, 2026-12-23): "Si" to pushing and opening three stacked pull requests: images, italics, and emoji with the docs.
 - L10 (evidence, 2026-12-23): real app (X11, CPU renderer) with ngmux from ng_mux#42 (ee495a8): Yazi (`TERM_PROGRAM=ghostty`) shows a PNG in its preview, also in a split. It is cropped because ngmux gives the pane no pixel size; the same Yazi without ngmux scales it to fit. Fixed in ng_mux#42 (b9f71ed) and seen whole, to scale, also in a split and after a font size change.
 - L11 (2026-12-23): ng_mux#42 merged (1b111d1) with the user's approval; docs updated. The user also approved merging #92-#94 once macOS CI passes.
+- L12 (2026-12-23): released in ngmux v0.12.0 and nxgterm v0.19.0 (both checksummed after publishing); macOS CI passed on main.

@@ -1,8 +1,8 @@
 # Cask for the tap NexuraGrid/homebrew-tap (Casks/nxgterm.rb).
 # Update version and sha256 with packaging/update-manifests.sh.
 cask "nxgterm" do
-  version "0.16.0"
-  sha256 "d9c7451e505fbf286423b6d5920d1c42e4ce55d0ac0d25662d31d1d0dd66530c"
+  version "0.19.0"
+  sha256 "cb416620e7af6f53e5ac5adcc6f73755da1bd109e310f70f08bfae97239309ba"
 
   url "https://github.com/NexuraGrid/nxgterm/releases/download/v#{version}/nxgterm-#{version}-universal-macos.dmg"
   name "nxgterm"
