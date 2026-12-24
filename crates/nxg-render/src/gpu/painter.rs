@@ -420,7 +420,7 @@ fn frame_quads(
     slot: &mut dyn FnMut(Source<'_>) -> Result<Option<GlyphSlot>, AtlasFull>,
 ) -> Result<Frame, AtlasFull> {
     let grid = header.grid(layout);
-    let glyph = &mut |ch, bold, wide| slot(Source::Glyph(ch, bold, wide));
+    let glyph = &mut |ch, face, wide| slot(Source::Glyph(ch, face, wide));
     let mut frame = Frame::default();
     for pane in panes {
         let at = grid.at(pane.col, pane.row);

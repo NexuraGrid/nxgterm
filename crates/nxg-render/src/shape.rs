@@ -151,7 +151,7 @@ pub fn text_mask(font: &mut Font, text: &str) -> Mask {
     let (width, height) = (cols * cell.width, cell.height);
     let mut coverage = vec![0u8; width as usize * height as usize];
     for (i, ch) in text.chars().enumerate() {
-        let glyph = font.glyph(ch, false, false);
+        let glyph = font.glyph(ch, crate::font::Face::REGULAR, false);
         let left = i as i64 * i64::from(cell.width) + i64::from(glyph.xmin);
         let top = baseline - i64::from(glyph.ymin) - glyph.height as i64;
         for (j, &alpha) in glyph.coverage.iter().enumerate() {

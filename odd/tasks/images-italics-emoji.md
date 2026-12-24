@@ -20,8 +20,8 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 
 ## Tasks
 
-- T1 [S1] Unicode placeholders (inline) — done — Risk: none
-- T2 [S2] Italic faces and slant (inline) — pending
+- T1 [S1] Unicode placeholders (inline) — done — Risk: none — commit: d3e8c78
+- T2 [S2] Italic faces and slant (inline) — done — Risk: none
 - T3 [S3] Color emoji (inline) — pending
 - T4 [S1, S2, S3] Specs, README, full checks — pending
 
