@@ -700,8 +700,11 @@ posix_block() {
 		cat <<'EOF'
 # Yazi does not know nxgterm yet and shows no images inside ngmux, unless it
 # takes the terminal for one that draws them the same way.
+# Servers before ngmux 0.12.0 garble such images; they give panes no size in
+# pixels, which is what perl looks at here.
 function _nxgterm_yazi() {
-	if [ -n "${NGMUX:-}" ] && [ "${TERM_PROGRAM:-}" = nxgterm ]; then
+	if [ -n "${NGMUX:-}" ] && [ "${TERM_PROGRAM:-}" = nxgterm ] &&
+		perl -e 'open(T, "<", "/dev/tty") or exit 1; my $s = "\0" x 8; ioctl(T, $^O eq "darwin" ? 0x40087468 : 0x5413, $s) or exit 1; exit !(unpack("S4", $s))[2]' 2>/dev/null; then
 		TERM_PROGRAM=ghostty command yazi "$@"
 	else
 		command yazi "$@"
@@ -736,8 +739,11 @@ fish_block() {
 		cat <<'EOF'
 # Yazi does not know nxgterm yet and shows no images inside ngmux, unless it
 # takes the terminal for one that draws them the same way.
+# Servers before ngmux 0.12.0 garble such images; they give panes no size in
+# pixels, which is what perl looks at here.
 function _nxgterm_yazi
 	if set -q NGMUX; and test "$TERM_PROGRAM" = nxgterm
+		and perl -e 'open(T, "<", "/dev/tty") or exit 1; my $s = "\0" x 8; ioctl(T, $^O eq "darwin" ? 0x40087468 : 0x5413, $s) or exit 1; exit !(unpack("S4", $s))[2]' 2>/dev/null
 		TERM_PROGRAM=ghostty command yazi $argv
 	else
 		command yazi $argv
