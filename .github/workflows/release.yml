@@ -173,7 +173,7 @@ jobs:
   macos:
     name: macOS universal
     needs: meta
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       VERSION: ${{ needs.meta.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: "11.0"
