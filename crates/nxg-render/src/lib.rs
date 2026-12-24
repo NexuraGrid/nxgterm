@@ -15,6 +15,7 @@
 pub mod builtin;
 pub mod cpu_window;
 pub mod damage;
+pub mod emoji;
 pub mod font;
 pub mod frame;
 pub mod gpu;

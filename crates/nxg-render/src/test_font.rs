@@ -18,10 +18,74 @@ pub fn box_font(chars: &[char], advance: u16) -> Vec<u8> {
 /// the pen, may be negative) and y 0..700. A combining mark is drawn like
 /// in real fonts with `advance` 0 and the ink left of the pen.
 pub fn ink_font(chars: &[char], advance: u16, left: i16, right: i16) -> Vec<u8> {
+    font_with(chars, advance, left, right, Vec::new())
+}
+
+/// A [`box_font`] of `ch` whose box is also a color layer of `rgba`.
+pub fn layered_font(ch: char, [r, g, b, a]: [u8; 4]) -> Vec<u8> {
+    let mut colr = Vec::new();
+    push16(&mut colr, 0); // version
+    push16(&mut colr, 1); // color glyphs
+    push32(&mut colr, 14); // their offset
+    push32(&mut colr, 20); // offset of the layers
+    push16(&mut colr, 1); // layers
+    for value in [1, 0, 1, 1, 0] {
+        // Glyph, first layer, layers; then the glyph and color of the layer.
+        push16(&mut colr, value);
+    }
+    let mut cpal = Vec::new();
+    for value in [0, 1, 1, 1] {
+        push16(&mut cpal, value); // version, entries, palettes, colors
+    }
+    push32(&mut cpal, 14); // offset of the colors
+    push16(&mut cpal, 0); // first color of the palette
+    cpal.extend_from_slice(&[b, g, r, a]);
+    font_with(
+        &[ch],
+        1000,
+        100,
+        900,
+        vec![(b"COLR", colr), (b"CPAL", cpal)],
+    )
+}
+
+/// A [`box_font`] of `ch` that also has it as a bitmap (`sbix`).
+pub fn bitmap_font(ch: char, width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    let mut image = Vec::new();
+    let mut encoder = png::Encoder::new(&mut image, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(rgba).unwrap();
+    writer.finish().unwrap();
+    let mut sbix = Vec::new();
+    push16(&mut sbix, 1); // version
+    push16(&mut sbix, 1); // flags
+    push32(&mut sbix, 1); // strikes
+    push32(&mut sbix, 12); // offset of the strike
+    push16(&mut sbix, height as u16); // pixels per em
+    push16(&mut sbix, 72); // pixels per inch
+    // Glyph 0 is empty.
+    for offset in [16, 16, 16 + 8 + image.len() as u32] {
+        push32(&mut sbix, offset);
+    }
+    push32(&mut sbix, 0); // origin
+    sbix.extend_from_slice(b"png ");
+    sbix.extend_from_slice(&image);
+    font_with(&[ch], 1000, 100, 900, vec![(b"sbix", sbix)])
+}
+
+/// [`ink_font`] with `extra` tables.
+fn font_with(
+    chars: &[char],
+    advance: u16,
+    left: i16,
+    right: i16,
+    extra: Vec<(&[u8; 4], Vec<u8>)>,
+) -> Vec<u8> {
     let mut chars = chars.to_vec();
     chars.sort_unstable();
     chars.dedup();
-    let tables: [(&[u8; 4], Vec<u8>); 7] = [
+    let mut tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
         (b"cmap", cmap(&chars)),
         (b"glyf", glyf(left, right)),
         (b"head", head(left, right)),
@@ -30,6 +94,8 @@ pub fn ink_font(chars: &[char], advance: u16, left: i16, right: i16) -> Vec<u8> 
         (b"loca", loca(left, right)),
         (b"maxp", maxp()),
     ];
+    tables.extend(extra);
+    tables.sort_by_key(|(tag, _)| *tag);
     let mut out = Vec::new();
     push32(&mut out, 0x0001_0000);
     push16(&mut out, tables.len() as u16);

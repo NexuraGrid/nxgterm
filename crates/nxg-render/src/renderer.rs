@@ -8,6 +8,7 @@ use crate::font::Face;
 use crate::frame::Frame;
 use crate::images;
 use crate::paint::{self, CellSize, Layout, Look};
+use crate::palette::rgb;
 use crate::shape;
 use crate::shape::Shape;
 use crate::style::{Header, Overlay, PaneView, Style};
@@ -146,12 +147,44 @@ impl CpuRenderer {
                 let (x, y) = (i64::from(x), i64::from(y));
                 let face = c.flags.into();
                 let wide = paint::is_wide(cells, col);
+                if let Some(ch) = paint::emoji_char(c, wide)
+                    && self.draw_emoji(frame, ch, wide, (x, y), paint::emoji_opacity(c, look))
+                {
+                    continue;
+                }
                 for ch in paint::glyph_chars(c) {
                     self.draw_glyph(frame, ch, face, wide, (x, y), &reach, fg);
                 }
             }
         }
         images::paint(term, frame, layout, true);
+    }
+
+    /// Draws `ch` in color in the cell at `x`, `y`, inside its own row.
+    /// Returns `false` when no font has it.
+    fn draw_emoji(
+        &mut self,
+        frame: &mut Frame<'_>,
+        ch: char,
+        wide: bool,
+        (x, y): (i64, i64),
+        opacity: u8,
+    ) -> bool {
+        let baseline = i64::from(self.style.font.baseline());
+        let Some(glyph) = self.style.font.emoji(ch, wide) else {
+            return false;
+        };
+        let left = x + i64::from(glyph.xmin);
+        let top = y + baseline - i64::from(glyph.ymin) - glyph.height as i64;
+        for (y, row) in (top..).zip(glyph.rgba.chunks_exact(glyph.width.max(1) * 4)) {
+            for (x, pixel) in (left..).zip(row.chunks_exact(4)) {
+                let alpha = (u32::from(pixel[3]) * u32::from(opacity) + 127) / 255;
+                if alpha > 0 {
+                    frame.blend(x, y, rgb(pixel[0], pixel[1], pixel[2]), alpha as u8);
+                }
+            }
+        }
+        true
     }
 
     /// Draws `ch` in the cell at `x`, `y`, cut to the pixel rows `reach`.
@@ -185,7 +218,7 @@ impl CpuRenderer {
 mod tests {
     use super::*;
     use crate::font::{DEFAULT_PX, Font};
-    use crate::palette::{Palette, rgb};
+    use crate::palette::Palette;
     use crate::style::PaneView;
     use nxg_core::TermSize;
 

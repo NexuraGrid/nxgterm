@@ -289,6 +289,33 @@ pub fn glyph_chars(cell: &Cell) -> impl Iterator<Item = char> {
         .filter(move |_| text)
 }
 
+/// The char of `cell` to draw as a color emoji, if the font has it: one two
+/// cells `wide`, unless a variation selector asks for text, or a narrow one
+/// (`❤`) with the selector that asks for an emoji.
+pub fn emoji_char(cell: &Cell, wide: bool) -> Option<char> {
+    let has = |selector: char| cell.marks.iter().any(|mark| mark == selector);
+    let emoji = if wide {
+        !has('\u{fe0e}')
+    } else {
+        has('\u{fe0f}') && !cell.ch.is_ascii()
+    };
+    (emoji && !cell.flags.contains(Flags::HIDDEN)).then_some(cell.ch)
+}
+
+/// How strong an emoji in `cell` is drawn: it has no colors of its own to
+/// dim, so it lets the background through instead.
+pub fn emoji_opacity(cell: &Cell, look: Look) -> u8 {
+    let faint = if cell.flags.contains(Flags::DIM) {
+        0.5
+    } else {
+        1.0
+    };
+    let kept = 1.0 - look.dim.clamp(0.0, 1.0);
+    // NaN counts as no dim.
+    let kept = if kept.is_nan() { 1.0 } else { kept };
+    (kept * faint * 255.0).round() as u8
+}
+
 /// How many cells the cursor covers: two over a wide char, else one.
 pub fn cursor_cells(term: &Terminal, cursor: Cursor) -> u32 {
     let cells = term.display_row(cursor.row);
@@ -376,6 +403,38 @@ mod tests {
         left: 0,
         top: 0,
     };
+
+    #[test]
+    fn wide_chars_and_those_asking_for_it_are_emoji() {
+        let emoji = |text: &str| {
+            let t = term(4, 1, text.as_bytes());
+            let cells = t.display_row(0);
+            emoji_char(&cells[0], is_wide(cells, 0))
+        };
+        assert_eq!(emoji("🙂"), Some('🙂'));
+        assert_eq!(emoji("🙂\u{fe0e}"), None);
+        assert_eq!(emoji("❤"), None);
+        assert_eq!(emoji("❤\u{fe0f}"), Some('❤'));
+        assert_eq!(emoji("1\u{fe0f}"), None);
+        assert_eq!(emoji("x"), None);
+        assert_eq!(emoji("\x1b[8m🙂"), None, "hidden");
+        // Looked up in the emoji font, which does not have it.
+        assert_eq!(emoji("日"), Some('日'));
+    }
+
+    #[test]
+    fn dimmed_emoji_let_the_background_through() {
+        let opacity = |sgr: &str, dim| {
+            let t = term(4, 1, format!("{sgr}🙂").as_bytes());
+            let look = Look { focused: true, dim };
+            emoji_opacity(&t.display_row(0)[0], look)
+        };
+        assert_eq!(opacity("", 0.0), 255);
+        assert_eq!(opacity("", f32::NAN), 255);
+        assert_eq!(opacity("\x1b[2m", 0.0), 128);
+        assert_eq!(opacity("", 0.25), 191);
+        assert_eq!(opacity("\x1b[2m", 1.0), 0);
+    }
 
     fn term(cols: u16, rows: u16, input: &[u8]) -> Terminal {
         let mut term = Terminal::new(TermSize::new(cols, rows).unwrap());

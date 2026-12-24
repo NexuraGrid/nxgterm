@@ -1,6 +1,6 @@
 # Feature: 0.19 images in multiplexers, italics and color emoji
 
-Branch: `feat/images-italics-emoji`. Delivery: ask-on-risk, nothing is pushed without the user.
+Branches: `feat/unicode-placeholders` (T1), `feat/italics` (T2), `feat/color-emoji` (T3, T4). Delivery: ask-on-risk, stacked to main.
 Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `cargo fmt --all --check`.
 
 ## Specs
@@ -21,9 +21,9 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 ## Tasks
 
 - T1 [S1] Unicode placeholders (inline) — done — Risk: none — commit: d3e8c78
-- T2 [S2] Italic faces and slant (inline) — done — Risk: none
-- T3 [S3] Color emoji (inline) — pending
-- T4 [S1, S2, S3] Specs, README, full checks — pending
+- T2 [S2] Italic faces and slant (inline) — done — Risk: none — commit: d895b33
+- T3 [S3] Color emoji (inline) — done — Risk: none — commit: 5cfd2a9
+- T4 [S1, S2, S3] Specs, README, full checks (inline) — done — Risk: none — commit: 96cb468
 
 ## Log
 
@@ -31,3 +31,10 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 - L2 (evidence): PRs #90 and #91 merged into main (b2c824a, 8f5fe07).
 - L3 (finding): ngmux (364e918) drops APC strings and gives every combining mark a cell (`internal/vt10x/{str,width}.go`), so images inside ngmux also need changes in that repository. Not in the scope of this branch.
 - L4 (finding): Segoe UI Emoji of Windows 10 is COLR version 0: flat colored layers, drawable with fontdue and no new dependency.
+- L5 (evidence): emoji rendered by the CPU renderer with the real Segoe UI Emoji (COLR v0), Noto Color Emoji (CBDT) and Noto COLRv1 fonts, looked at by eye; sbix only with a synthetic font. GPU parity with a synthetic COLR font.
+- L6 (evidence, 2026-12-23): fmt, clippy and the whole workspace suite pass on Linux. Native review assess of the branch: medium, `under_budget`, no review due.
+- L7 (finding, already on main): `rust-toolchain.toml` overrides the toolchain of the "MSRV (1.87)" CI job, so it checks stable; main already uses `let` chains, stable since 1.88.
+- L8 (next): the user decides on push and pull requests (over 400 lines: ask for the chain strategy), the version, and the changes in ngmux.
+- L9 (user, 2026-12-23): "Si" to pushing and opening three stacked pull requests: images, italics, and emoji with the docs.
+- L10 (evidence, 2026-12-23): real app (X11, CPU renderer) with ngmux from ng_mux#42 (ee495a8): Yazi (`TERM_PROGRAM=ghostty`) shows a PNG in its preview, also in a split. It is cropped because ngmux gives the pane no pixel size; the same Yazi without ngmux scales it to fit. Fixed in ng_mux#42 (b9f71ed) and seen whole, to scale, also in a split and after a font size change.
+- L11 (2026-12-23): ng_mux#42 merged (1b111d1) with the user's approval; docs updated. The user also approved merging #92-#94 once macOS CI passes.

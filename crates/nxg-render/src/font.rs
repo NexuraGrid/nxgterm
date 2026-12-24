@@ -12,6 +12,7 @@ use fontdb::{Database, Family, Query, Source, Weight};
 use nxg_core::Flags;
 
 use crate::builtin;
+use crate::emoji::{ColorGlyph, EmojiFace, Room};
 use crate::paint::CellSize;
 
 /// Default font size in pixels.
@@ -42,6 +43,16 @@ const DEFAULT_FALLBACKS: &[&str] = &[
     "Segoe UI Symbol",
     "Apple Symbols",
     "Segoe UI Emoji",
+];
+
+/// Color emoji families, in order; those in the configured fallbacks with
+/// "emoji" in their name go before.
+const EMOJI_FAMILIES: &[&str] = &[
+    "Noto Color Emoji",
+    "Segoe UI Emoji",
+    "Apple Color Emoji",
+    "Twemoji",
+    "Twitter Color Emoji",
 ];
 
 /// Where any installed Nerd Font goes in [`DEFAULT_FALLBACKS`].
@@ -404,6 +415,7 @@ pub struct FontFaces {
     regular: FaceData,
     bold: Option<FaceData>,
     italics: Italics,
+    emoji: Option<Arc<EmojiFace>>,
     fallback_families: Vec<String>,
     /// Parsed on first use: fontdue rasterizes a face at any size.
     fallbacks: Arc<[FallbackFace]>,
@@ -419,6 +431,7 @@ impl fmt::Debug for FontFaces {
             .field("requested", &self.requested)
             .field("bold", &self.bold.is_some())
             .field("italics", &self.italics)
+            .field("emoji", &self.emoji.is_some())
             .field("fallbacks", &self.fallback_families)
             .finish_non_exhaustive()
     }
@@ -500,6 +513,10 @@ impl FontFaces {
             .collect();
         installed.sort_unstable();
         installed.dedup();
+        let emoji = emoji_order(fallback).find_map(|name| {
+            let id = query(&[Family::Name(name)], Weight::NORMAL)?;
+            Some(Arc::new(EmojiFace::new(db.face(id)?.clone())))
+        });
         let mut seen = vec![regular_id];
         let mut fallback_families = Vec::new();
         let mut fallbacks = Vec::new();
@@ -522,6 +539,7 @@ impl FontFaces {
             regular,
             bold,
             italics,
+            emoji,
             fallback_families,
             fallbacks: fallbacks.into(),
             parsed: Arc::default(),
@@ -538,6 +556,7 @@ impl FontFaces {
             regular: (regular.into(), 0),
             bold: bold.map(|data| (data.into(), 0)),
             italics: Italics::default(),
+            emoji: None,
             fallback_families: Vec::new(),
             fallbacks: fallbacks.into(),
             parsed: Arc::default(),
@@ -589,8 +608,17 @@ impl FontFaces {
         };
         let mut font = Font::with_primary(primary, px)?.with_fallbacks(self.fallbacks.clone());
         font.italics = self.italics.clone();
+        font.emoji = self.emoji.clone();
         Ok(font)
     }
+}
+
+/// Families that may have color emoji, in order.
+fn emoji_order(configured: &[String]) -> impl Iterator<Item = &str> {
+    let configured = configured.iter().map(|name| name.trim());
+    configured
+        .filter(|name| name.to_lowercase().contains("emoji"))
+        .chain(EMOJI_FAMILIES.iter().copied())
 }
 
 /// Fallback families to load, in order: the `configured` names, then
@@ -681,6 +709,7 @@ fn family_order(requested: Option<&str>) -> Vec<Family<'_>> {
 pub struct Font {
     primary: Arc<Primary>,
     italics: Italics,
+    emoji: Option<Arc<EmojiFace>>,
     fallbacks: Arc<[FallbackFace]>,
     px: f32,
     cell: CellSize,
@@ -690,9 +719,12 @@ pub struct Font {
     /// [`builtin`] instead of the faces.
     builtin: bool,
     cache: HashMap<(char, Face, bool), Glyph>,
-    /// Coverage bytes in `cache`.
+    /// Color glyphs by char and whether it is wide; `None` for chars that
+    /// have none.
+    emoji_cache: HashMap<(char, bool), Option<ColorGlyph>>,
+    /// Bytes in both caches.
     cache_bytes: usize,
-    /// `cache` is cleared before it would pass this many bytes.
+    /// They are cleared before they would pass this many bytes.
     cache_budget: usize,
 }
 
@@ -701,12 +733,14 @@ impl Clone for Font {
         Self {
             primary: Arc::clone(&self.primary),
             italics: self.italics.clone(),
+            emoji: self.emoji.clone(),
             fallbacks: Arc::clone(&self.fallbacks),
             px: self.px,
             cell: self.cell,
             baseline: self.baseline,
             builtin: self.builtin,
             cache: HashMap::new(),
+            emoji_cache: HashMap::new(),
             cache_bytes: 0,
             cache_budget: self.cache_budget,
         }
@@ -753,12 +787,14 @@ impl Font {
         Ok(Self {
             primary,
             italics: Italics::default(),
+            emoji: None,
             fallbacks: Arc::new([]),
             px,
             cell,
             baseline: line.ascent.ceil() as i32,
             builtin: true,
             cache: HashMap::new(),
+            emoji_cache: HashMap::new(),
             cache_bytes: 0,
             cache_budget: GLYPH_CACHE_BYTES,
         })
@@ -771,6 +807,7 @@ impl Font {
 
     fn clear_cache(&mut self) {
         self.cache.clear();
+        self.emoji_cache.clear();
         self.cache_bytes = 0;
     }
 
@@ -829,6 +866,41 @@ impl Font {
             self.cache.insert(key, glyph);
         }
         &self.cache[&key]
+    }
+
+    /// `ch` in color, fitted into its one or two (`wide`) cells, or `None`
+    /// when no color font has it. Cached like [`Font::glyph`].
+    pub fn emoji(&mut self, ch: char, wide: bool) -> Option<&ColorGlyph> {
+        let face = self.emoji.clone()?;
+        let key = (ch, wide);
+        if !self.emoji_cache.contains_key(&key) {
+            let glyph = face.render(
+                ch,
+                Room {
+                    size: CellSize {
+                        width: self.cell.width * (1 + u32::from(wide)),
+                        ..self.cell
+                    },
+                    baseline: self.baseline,
+                    px: self.px,
+                },
+            );
+            // An entry without a glyph takes some room too.
+            let size = 32 + glyph.as_ref().map_or(0, |glyph| glyph.rgba.len());
+            if self.cache_bytes + size > self.cache_budget {
+                self.clear_cache();
+            }
+            self.cache_bytes += size;
+            self.emoji_cache.insert(key, glyph);
+        }
+        self.emoji_cache[&key].as_ref()
+    }
+
+    /// This font with the color glyphs of `face`.
+    #[cfg(test)]
+    pub fn with_emoji(mut self, face: EmojiFace) -> Self {
+        self.emoji = Some(Arc::new(face));
+        self
     }
 
     fn is_builtin(&self, ch: char) -> bool {
@@ -1050,6 +1122,30 @@ mod tests {
         font.clear_cache();
         let (top, bottom) = lean(font.glyph('M', Face::ITALIC, false));
         assert!(top > bottom + 1.0);
+    }
+
+    #[test]
+    fn color_glyphs_are_cached_within_the_budget() {
+        let regular = test_font::box_font(&['M'], 600);
+        let mut font = Font::from_bytes(regular, 0, None, 20.0).unwrap();
+        assert!(font.emoji('🙂', true).is_none(), "no emoji font");
+        let face = test_font::layered_font('🙂', [1, 2, 3, 255]);
+        let mut font = font.with_emoji(EmojiFace::from_bytes(face));
+        assert_eq!(font.emoji('🙂', true).unwrap().width, 24);
+        assert_eq!(font.emoji('🙂', false).unwrap().width, 12);
+        assert!(font.emoji('日', true).is_none());
+        assert_eq!(font.emoji_cache.len(), 3);
+        font.cache_budget = font.cache_bytes;
+        font.glyph('M', Face::REGULAR, false);
+        assert!(font.emoji_cache.is_empty() && font.cache.len() == 1);
+    }
+
+    #[test]
+    fn configured_emoji_families_come_first() {
+        let configured = names(&["Hack", " OpenMoji Emoji "]);
+        let order: Vec<&str> = emoji_order(&configured).collect();
+        assert_eq!(order[..2], ["OpenMoji Emoji", EMOJI_FAMILIES[0]]);
+        assert_eq!(order.len(), 1 + EMOJI_FAMILIES.len());
     }
 
     #[test]

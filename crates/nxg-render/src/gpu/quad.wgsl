@@ -1,4 +1,5 @@
-// Instanced quads: solid cell backgrounds/cursor and atlas-masked glyphs.
+// Instanced quads: solid cell backgrounds/cursor, atlas-masked glyphs and
+// color emoji.
 // Pixel coordinates have their origin at the top-left of the target.
 
 struct Globals {
@@ -10,6 +11,7 @@ struct Globals {
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
+@group(0) @binding(2) var colors: texture_2d<f32>;
 
 struct Instance {
     @location(0) pos: vec2<i32>,
@@ -56,7 +58,8 @@ fn vs_main(@builtin(vertex_index) index: u32, instance: Instance) -> VertexOut {
     out.position = vec4<f32>(ndc, 0.0, 1.0);
     out.origin = instance.pos;
     out.uv = instance.uv;
-    out.color = vec4<f32>(rgb, 1.0);
+    // An emoji has its opacity in place of a color.
+    out.color = vec4<f32>(rgb, f32(instance.color & 0xffu) / 255.0);
     out.kind = instance.kind;
     return out;
 }
@@ -64,10 +67,18 @@ fn vs_main(@builtin(vertex_index) index: u32, instance: Instance) -> VertexOut {
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     if in.kind == 0u {
-        return in.color;
+        return vec4<f32>(in.color.rgb, 1.0);
     }
     // Exact texel fetch: one atlas texel per target pixel, no filtering.
     let local = vec2<i32>(floor(in.position.xy)) - in.origin;
+    if in.kind == 2u {
+        let color = textureLoad(colors, in.uv + vec2<u32>(local), 0);
+        var rgb = color.rgb;
+        if globals.srgb == 1u {
+            rgb = to_linear(rgb);
+        }
+        return vec4<f32>(rgb, color.a * in.color.a);
+    }
     let coverage = textureLoad(atlas, in.uv + vec2<u32>(local), 0).r;
     return vec4<f32>(in.color.rgb, coverage);
 }

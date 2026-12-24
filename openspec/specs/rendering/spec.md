@@ -64,7 +64,8 @@ be logged as `nxgterm: gpu adapter <name> (<backend>, <type>)`.
 
 The GPU renderer MUST draw cell backgrounds, the cursor and glyphs as
 instanced quads, with glyph coverage from a 1024x1024 R8 atlas filled on
-demand per `(char, bold)`. When the atlas is full it MUST be cleared and the
+demand per char, face (bold, italic) and width, and color emoji from an RGBA
+atlas created with the first one. When the atlas is full it MUST be cleared and the
 frame rebuilt once; glyphs that still do not fit are skipped. It SHOULD use a
 non-sRGB 8-bit surface format so blending matches the CPU renderer; with only
 sRGB formats the shader MUST linearize colors. Surface size MUST be clamped
@@ -85,9 +86,7 @@ colors 0-7 and the bold face when the family has one. The glyph under a
 visible cursor MUST be drawn in the cell background color. Selected cells
 MUST use `selection_foreground`/`selection_background` when the palette has
 them, each unset one taking the cell's colors swapped (inverse video); the
-GPU renderer MUST match. Italic and
-underline flags are parsed but SHALL NOT be rendered yet.
-
+GPU renderer MUST match.
 #### Scenario: Glyph stays inside its cell
 - GIVEN a 2x1 terminal showing `W` with the cursor hidden
 - WHEN rendered
@@ -112,8 +111,29 @@ Fonts MUST be discovered with fontdb: the first installed configured
 family (in list order), then the generic `monospace` alias, then DejaVu Sans Mono, Cascadia Mono, Consolas,
 Menlo, SF Mono, Liberation Mono, Noto Sans Mono, Courier New. Requested
 families skipped because they are not installed MUST be reported on stderr. Glyphs
-MUST be rasterized with fontdue and cached. There is no per-glyph fallback
-to other fonts for missing characters.
+MUST be rasterized with fontdue and cached. Characters the
+family lacks MUST be looked up in the configured fallback families and then
+in the built-in list of symbol fonts.
+
+### Requirement: Italic text
+
+Italic (SGR 3) text MUST use the italic face of the family, or its bold
+italic one for bold text. Without such a face the upright one MUST be
+slanted. Private use icons, built-in glyphs and glyphs of fallback fonts MUST
+stay upright.
+
+### Requirement: Color emoji
+
+A double-width char, or a narrow one followed by `U+FE0F`, MUST be drawn in
+color when the emoji font has a color glyph for it, unless `U+FE0E` follows;
+otherwise it is drawn as text. ASCII chars are always text. The font is the
+first installed of the configured fallback families with "emoji" in their
+name, Noto Color Emoji, Segoe UI Emoji, Apple Color Emoji, Twemoji and
+Twitter Color Emoji. `COLR` layers and PNG bitmaps (`CBDT`, `sbix`) MUST be
+supported; gradients are drawn in their mean color. An emoji MUST stay inside
+its one or two cells, and dim (SGR 2 or an unfocused pane) MUST make it
+translucent. Both renderers MUST match. Joined sequences, flags and skin
+tones are drawn as their separate chars.
 
 #### Scenario: Missing family
 - GIVEN `family = "Nope Mono"`

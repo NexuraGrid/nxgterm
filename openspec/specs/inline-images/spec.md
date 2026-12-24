@@ -63,13 +63,30 @@ with one, the other follows the aspect ratio; with both, the image MUST be
 fitted inside the box keeping its aspect ratio and centered. Unless `C=1`,
 the cursor MUST move right by the placement's columns and down by rows - 1,
 scrolling as needed. A non-zero placement id `p` MUST replace that image's
-placement with the same id. Unicode placeholder placements (`U=1`) MUST be
-accepted but SHALL NOT be displayed and SHALL NOT move the cursor.
+placement with the same id. Unicode placeholder placements (`U=1`) MUST
+be kept apart and SHALL NOT be displayed at the cursor or move it.
 
 #### Scenario: Cursor advance
 - GIVEN 10x20-pixel cells and a 25x30-pixel image displayed at (0,0)
 - WHEN `a=T` completes without `C=1`
 - THEN the cursor is at column 3 of row 1
+
+### Requirement: Unicode placeholders
+
+A cell with `U+10EEEE` MUST show its piece of the image whose id is in the
+foreground color, when that image has a `U=1` placement, and nothing
+otherwise; both renderers MUST match. The first two combining marks are the
+row and column of the piece and the third one the high byte of the id;
+missing ones MUST be taken from the placeholder to the left. The pieces MUST
+follow the text: into the scrollback, through reflow and when erased. Only
+`d=i`, `d=n` and `d=r` (and their capitals) delete a `U=1` placement. The
+placement id in the underline color is not read: any `U=1` placement of the
+image is used.
+
+#### Scenario: An image printed as text
+- GIVEN image 42 with `U=1,c=2,r=1`
+- WHEN `CSI 38;5;42 m`, `U+10EEEE U+0305 U+0305` and `U+10EEEE` are printed
+- THEN the two cells show the left and right halves of the image
 
 ### Requirement: Deletion
 
