@@ -1,6 +1,6 @@
 # Feature: 0.19 images in multiplexers, italics and color emoji
 
-Branch: `feat/images-italics-emoji`. Delivery: ask-on-risk, nothing is pushed without the user.
+Branches: `feat/unicode-placeholders` (T1), `feat/italics` (T2), `feat/color-emoji` (T3, T4). Delivery: ask-on-risk, stacked to main.
 Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `cargo fmt --all --check`.
 
 ## Specs
@@ -35,3 +35,4 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 - L6 (evidence, 2026-12-23): fmt, clippy and the whole workspace suite pass on Linux. Native review assess of the branch: medium, `under_budget`, no review due.
 - L7 (finding, already on main): `rust-toolchain.toml` overrides the toolchain of the "MSRV (1.87)" CI job, so it checks stable; main already uses `let` chains, stable since 1.88.
 - L8 (next): the user decides on push and pull requests (over 400 lines: ask for the chain strategy), the version, and the changes in ngmux.
+- L9 (user, 2026-12-23): "Si" to pushing and opening three stacked pull requests: images, italics, and emoji with the docs.
