@@ -11,7 +11,11 @@ mkdir -p "$home/bin" "$home/.config/fish"
 touch "$home/.bashrc" "$home/.zshrc"
 # shellcheck disable=SC2016
 printf '#!/bin/sh\necho "$TERM_PROGRAM:$1"\n' >"$home/bin/yazi"
-chmod +x "$home/bin/yazi"
+# shellcheck disable=SC2016
+# Stands in for the look at the size in pixels, which needs a terminal.
+printf '#!/bin/sh\nexit "${NO_PIXELS:-0}"\n' >"$home/bin/perl"
+chmod +x "$home/bin/yazi" "$home/bin/perl"
+perl=$(command -v perl)
 
 env -i HOME="$home" PATH="$home/bin:$PATH" SHELL=/bin/bash \
 	sh "$installer" --only yazi --skip yazi-theme --yes >/dev/null
@@ -29,7 +33,7 @@ check() {
 	# shellcheck disable=SC2016
 	# A shell stuck in a loop is killed after 10 seconds; macOS has no timeout(1).
 	actual=$(env -i HOME="$home" PATH="$home/bin:$PATH" "$@" \
-		perl -e 'alarm 10; exec @ARGV or die "$ARGV[0]: $!"' "${run[@]}" "$code" \
+		"$perl" -e 'alarm 10; exec @ARGV or die "$ARGV[0]: $!"' "${run[@]}" "$code" \
 		2>"$home/stderr" </dev/null) || status=$?
 	if [[ $actual != "$expected" ]]; then
 		printf 'FAIL %s [%s] %s: expected %q, got %q\n' "$shell" "$*" "$code" "$expected" "$actual"
@@ -47,6 +51,7 @@ for shell in bash zsh fish; do
 	fi
 	for cmd in yazi y; do
 		check "$shell" "ghostty:a b" "$cmd 'a b'" NGMUX=x TERM_PROGRAM=nxgterm
+		check "$shell" "nxgterm:a b" "$cmd 'a b'" NGMUX=x TERM_PROGRAM=nxgterm NO_PIXELS=1
 		check "$shell" "WezTerm:a b" "$cmd 'a b'" NGMUX=x TERM_PROGRAM=WezTerm
 		check "$shell" "nxgterm:a b" "$cmd 'a b'" TERM_PROGRAM=nxgterm
 	done
