@@ -37,7 +37,7 @@ Every release run MUST produce, with `<v>` the version:
 | `nxgterm-<v>-1.{x86_64,aarch64}.rpm` | cargo-generate-rpm |
 | `nxgterm-<v>-x86_64-windows.zip` | windows-2022, MSVC |
 | `nxgterm-<v>-x86_64.msi` | cargo-wix, WiX 3.14 |
-| `nxgterm-<v>-universal-macos.dmg` and `.tar.gz` | macos-14, lipo of x86_64 + arm64 |
+| `nxgterm-<v>-universal-macos.dmg` and `.tar.gz` | macos-15, lipo of x86_64 + arm64 |
 | `nxgterm-<v>-source.tar.gz` | `git archive` with prefix `nxgterm-<v>/` |
 | `SHA256SUMS` | `sha256sum` over all of the above |
 
