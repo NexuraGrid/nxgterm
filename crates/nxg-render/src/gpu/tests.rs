@@ -13,7 +13,7 @@ use super::device::Gpu;
 use super::painter::Painter;
 use crate::font::{DEFAULT_PX, Font};
 use crate::frame::Frame;
-use crate::images::tests::encode_base64;
+use crate::images::tests::{encode_base64, placeholders};
 use crate::palette::{Palette, rgb};
 use crate::renderer::CpuRenderer;
 use crate::shape::{Mask, Segment, Shape};
@@ -541,6 +541,53 @@ fn two_panes_with_images_match_the_cpu_renderer_and_keep_their_textures() {
         assert_eq!(at(divider_x, y), rgb(0, 255, 0), "divider line");
         assert_eq!(at(3 + 13 * cell.width, y + 1), background, "right padding");
     }
+}
+
+/// Draws `term` with both renderers, checks that they agree and returns the
+/// pixels and their width. `None` without a GPU or a font.
+fn both(term: &Terminal, font: &Font) -> Option<(Vec<u32>, u32)> {
+    let gpu = headless_gpu()?;
+    let style = Style {
+        font: font.clone(),
+        palette: Palette::default(),
+        padding: 3,
+        background_opacity: 1.0,
+    };
+    let mut cpu = CpuRenderer::new(style.clone());
+    let (w, h) = cpu.layout().window_size(term.size());
+    let mut expected = vec![0; (w * h) as usize];
+    cpu.render(term, &mut Frame::new(&mut expected, w, h).unwrap());
+    let mut painter = Painter::new(&gpu, FORMAT, style);
+    let actual = render_offscreen(&gpu, &mut painter, term, w, h);
+    assert_eq!(gpu.failure(), None);
+    for (i, (&e, &a)) in expected.iter().zip(&actual).enumerate() {
+        let (x, y) = (i as u32 % w, i as u32 / w);
+        assert!(
+            channel_diff(e, a) <= 2,
+            "({x}, {y}): cpu {e:06x}, gpu {a:06x}"
+        );
+    }
+    Some((expected, w))
+}
+
+#[test]
+fn placeholder_images_match_the_cpu_renderer() {
+    let Ok(font) = Font::system(DEFAULT_PX) else {
+        return;
+    };
+    let cell = font.cell_size();
+    let mut term = Terminal::new(TermSize::new(6, 3).unwrap());
+    term.set_cell_pixels(cell.width, cell.height);
+    let image = placeholders(9, (cell.width, cell.height), &[(1, 1)]);
+    term.advance(format!("ab{image}\x1b[2;4Hx").as_bytes());
+    let Some((pixels, w)) = both(&term, &font) else {
+        return;
+    };
+    let at =
+        |col: u32, row: u32| pixels[((row * cell.height + 4) * w + col * cell.width + 4) as usize];
+    let blue = |color: u32| color & 0xff == 200;
+    assert!(blue(at(2, 0)) && blue(at(4, 1)));
+    assert!(!blue(at(3, 1)) && !blue(at(5, 0)) && !blue(at(2, 2)));
 }
 
 /// Times a frame up to the end of the GPU work, offscreen. Run by hand:

@@ -25,6 +25,8 @@ pub struct ImageDraw {
     pub dest: PixelRect,
     pub src: SrcRect,
     pub z: i32,
+    /// The window pixels it may touch.
+    pub clip: PixelRect,
 }
 
 /// The grid area in window pixels as `(x, y, width, height)`, honoring the
@@ -40,7 +42,8 @@ pub fn grid_clip(term: &Terminal, layout: Layout) -> (u32, u32, u32, u32) {
 }
 
 /// Placements below text (`z < 0`) or above it, in draw order (by z, then
-/// creation), skipping those outside the grid area.
+/// creation), skipping those outside the grid area. Those that placeholder
+/// cells show come after the others, clipped to these cells.
 pub fn draws(term: &Terminal, layout: Layout, above: bool) -> Vec<ImageDraw> {
     let cell = CellPixels::new(layout.cell.width, layout.cell.height);
     let (cx, cy, cw, ch) = grid_clip(term, layout);
@@ -50,15 +53,39 @@ pub fn draws(term: &Terminal, layout: Layout, above: bool) -> Vec<ImageDraw> {
     // Placements live on screen rows: a scrolled-back viewport pushes them
     // down with their text. History rows carry no images.
     let scrolled = term.display_offset() as i64 * i64::from(layout.cell.height);
-    let mut out: Vec<ImageDraw> = store
+    let whole = PixelRect {
+        x: cx,
+        y: cy,
+        width: cw,
+        height: ch,
+    };
+    let placed = store
         .placements()
         .iter()
-        .filter(|p| (p.z >= 0) == above && store.image(p.image).is_some())
-        .filter_map(|p| {
+        .map(|p| (*p, (0, scrolled), whole));
+    let (cell_w, cell_h) = (layout.cell.width, layout.cell.height);
+    let parts = term.image_parts().into_iter().map(|part| {
+        let (col, row) = part.origin;
+        let offset = (
+            i64::from(col) * i64::from(cell_w),
+            i64::from(row) * i64::from(cell_h),
+        );
+        let clip = PixelRect {
+            x: cx + i64::from(part.cols.start) * i64::from(cell_w),
+            y: cy + i64::from(part.rows.start) * i64::from(cell_h),
+            width: part.cols.len() as u32 * cell_w,
+            height: part.rows.len() as u32 * cell_h,
+        };
+        (part.placement, offset, clip)
+    });
+    let mut out: Vec<ImageDraw> = placed
+        .chain(parts)
+        .filter(|(p, ..)| (p.z >= 0) == above && store.image(p.image).is_some())
+        .filter_map(|(p, (dx, dy), clip)| {
             let rect = p.pixel_rect(cell);
             let dest = PixelRect {
-                x: rect.x + i64::from(layout.padding + layout.left),
-                y: rect.y + i64::from(layout.padding + layout.top) + scrolled,
+                x: rect.x + cx + dx,
+                y: rect.y + cy + dy,
                 width: rect.width.min(MAX_DEST),
                 height: rect.height.min(MAX_DEST),
             };
@@ -75,6 +102,7 @@ pub fn draws(term: &Terminal, layout: Layout, above: bool) -> Vec<ImageDraw> {
                 dest,
                 src: p.src,
                 z: p.z,
+                clip,
             })
         })
         .collect();
@@ -95,16 +123,14 @@ pub fn sample(d: u32, dest_len: u32, src_len: u32) -> u32 {
 
 /// Blits the placements selected by `above` into `frame` (CPU renderer).
 pub fn paint(term: &Terminal, frame: &mut Frame<'_>, layout: Layout, above: bool) {
-    let (cx, cy, cw, ch) = grid_clip(term, layout);
-    let x0 = i64::from(cx);
-    let y0 = i64::from(cy);
-    let x1 = (x0 + i64::from(cw)).min(i64::from(frame.width()));
-    let y1 = (y0 + i64::from(ch)).min(i64::from(frame.height()));
     for draw in draws(term, layout, above) {
         let Some(image) = term.images().image(draw.key) else {
             continue;
         };
-        let d = draw.dest;
+        let (d, clip) = (draw.dest, draw.clip);
+        let (x0, y0) = (clip.x, clip.y);
+        let x1 = (x0 + i64::from(clip.width)).min(i64::from(frame.width()));
+        let y1 = (y0 + i64::from(clip.height)).min(i64::from(frame.height()));
         let (sx, sy) = (draw.src.x, draw.src.y);
         let left = d.x.max(x0);
         let right = (d.x + i64::from(d.width)).min(x1);
@@ -288,6 +314,51 @@ pub(crate) mod tests {
         assert_eq!(at(0, 0), 0, "padding untouched");
         assert_eq!(at(3, 1), 0);
         assert!(render(&t, false).iter().all(|&p| p == 0), "no z<0 images");
+    }
+
+    /// An image of different colors in a virtual placement of 3x2 cells of
+    /// `cell` pixels, and the cells that show it at the cursor, but for
+    /// those in `holes` (column, row).
+    pub(crate) fn placeholders(id: u8, cell: (u32, u32), holes: &[(usize, usize)]) -> String {
+        let (w, h) = (3 * cell.0, 2 * cell.1);
+        let pixel = |i: u32| [(i * 5) as u8, (i / w * 9) as u8, 200, 255];
+        let rgba: Vec<u8> = (0..w * h).flat_map(pixel).collect();
+        let data = encode_base64(&rgba);
+        let mut out = format!("\x1b_Ga=T,U=1,q=2,i={id},s={w},v={h},c=3,r=2;{data}\x1b\\");
+        let numbers = ['\u{305}', '\u{30d}', '\u{30e}'];
+        out += &format!("\x1b[38;5;{id}m");
+        for (row, &r) in numbers[..2].iter().enumerate() {
+            out += "\x1b7";
+            for (col, &c) in numbers.iter().enumerate() {
+                if holes.contains(&(col, row)) {
+                    out.push(' ');
+                } else {
+                    out.extend(['\u{10eeee}', r, c]);
+                }
+            }
+            out += "\x1b8\x1b[B";
+        }
+        out + "\x1b[m"
+    }
+
+    #[test]
+    fn placeholder_cells_show_their_piece_of_the_image() {
+        let (mut direct, mut cells) = (term(4, 2), term(4, 2));
+        cells.advance(b" ");
+        cells.advance(placeholders(9, (2, 2), &[]).as_bytes());
+        direct.advance(b" ");
+        direct.advance(placeholders(9, (2, 2), &[(0, 0), (1, 0), (2, 0)]).as_bytes());
+        direct.advance(b"\x1b[H\x1b[2J\x1b[1;2H\x1b_Ga=p,i=9,C=1,q=2\x1b\\");
+        let whole = render(&direct, true);
+        assert!(whole.iter().filter(|&&p| p != 0).count() == 24);
+        assert_eq!(render(&cells, true), whole);
+        cells.advance(b"\x1b[2;3Hx");
+        let holed = render(&cells, true);
+        for (i, (&with, &without)) in whole.iter().zip(&holed).enumerate() {
+            // The cell at column 2 of row 1, inside the padding.
+            let hole = (5..7).contains(&(i % 10)) && (3..5).contains(&(i / 10));
+            assert_eq!(without, if hole { 0 } else { with }, "{i}");
+        }
     }
 
     #[test]

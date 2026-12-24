@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use nxg_core::image::PixelRect;
+
 use super::atlas::{Atlas, Source};
 use super::device::Gpu;
 use super::format;
@@ -36,16 +38,29 @@ pub struct Painter {
     translucent: bool,
 }
 
-/// Image draws of one layer, ready to issue: texture key and the index of
-/// its instance in the image buffer.
-type Layer = Vec<(TextureKey, u32)>;
+/// Image draws of one layer, ready to issue: texture key, the index of its
+/// instance in the image buffer and the target pixels it may touch.
+type Layer = Vec<(TextureKey, u32, Clip)>;
 
-/// A pane's image layers (below and above its text) and the pixels they
-/// are clipped to: the pane's own grid.
+/// A scissor rectangle inside the target: `(x, y, width, height)`.
+type Clip = (u32, u32, u32, u32);
+
+/// The part of `rect` inside a `width x height` target, if any.
+fn scissor(rect: PixelRect, width: u32, height: u32) -> Option<Clip> {
+    let span = |start: i64, len: u32, max: u32| {
+        let end = (start + i64::from(len)).clamp(0, i64::from(max)) as u32;
+        let start = start.clamp(0, i64::from(max)) as u32;
+        (start < end).then(|| (start, end - start))
+    };
+    let (x, w) = span(rect.x, rect.width, width)?;
+    let (y, h) = span(rect.y, rect.height, height)?;
+    Some((x, y, w, h))
+}
+
+/// A pane's image layers, below and above its text.
 struct PaneLayers {
     below: Layer,
     above: Layer,
-    clip: (u32, u32, u32, u32),
 }
 
 impl Painter {
@@ -256,13 +271,12 @@ impl Painter {
                     pass.draw(0..4, range);
                 }
             };
-            // Per pane: backgrounds, images below, text, images above. Each
-            // pane's images are clipped to its own grid.
+            // Per pane: backgrounds, images below, text, images above.
             for (quad_ranges, layers) in ranges.iter().zip(&layers) {
                 quads(&mut pass, quad_ranges.backgrounds.clone());
-                self.draw_images(&mut pass, &layers.below, layers.clip, &image_bytes);
+                self.draw_images(&mut pass, &layers.below, &image_bytes);
                 quads(&mut pass, quad_ranges.text.clone());
-                self.draw_images(&mut pass, &layers.above, layers.clip, &image_bytes);
+                self.draw_images(&mut pass, &layers.above, &image_bytes);
             }
             // The header does not overlap the grid; the overlay and then
             // the shapes go over everything. None of them has images.
@@ -294,6 +308,10 @@ impl Painter {
                     let Some(image) = term.images().image(draw.key) else {
                         continue;
                     };
+                    // The padding and the neighbours stay clear.
+                    let Some(clip) = scissor(draw.clip, width, height) else {
+                        continue;
+                    };
                     let texture = self.textures.get_or_upload(
                         &gpu.device,
                         &gpu.queue,
@@ -303,42 +321,28 @@ impl Painter {
                         image,
                     );
                     let size = (image.width, image.height);
-                    out.push(((pane.id, draw.key), instances.len() as u32));
+                    out.push(((pane.id, draw.key), instances.len() as u32, clip));
                     instances.push(image::instance(&draw, size, texture.size));
                 }
                 out
             };
             let below = layer(placements::draws(term, layout, false), &mut instances);
             let above = layer(placements::draws(term, layout, true), &mut instances);
-            // The padding and the neighbours stay clear.
-            let (cx, cy, cw, ch) = placements::grid_clip(term, layout);
-            let clip = (
-                cx.min(width),
-                cy.min(height),
-                cw.min(width.saturating_sub(cx)),
-                ch.min(height.saturating_sub(cy)),
-            );
-            out.push(PaneLayers { below, above, clip });
+            out.push(PaneLayers { below, above });
         }
         (out, image::to_bytes(&instances))
     }
 
     /// Draws one image layer, each placement with its own texture.
-    fn draw_images(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        layer: &Layer,
-        (x, y, w, h): (u32, u32, u32, u32),
-        bytes: &[u8],
-    ) {
-        if layer.is_empty() || w == 0 || h == 0 {
+    fn draw_images(&self, pass: &mut wgpu::RenderPass<'_>, layer: &Layer, bytes: &[u8]) {
+        if layer.is_empty() {
             return;
         }
         pass.set_pipeline(&self.image_pipeline);
-        pass.set_scissor_rect(x, y, w, h);
         pass.set_vertex_buffer(0, self.image_instances.slice(..bytes.len() as u64));
-        for &(key, index) in layer {
+        for &(key, index, (x, y, w, h)) in layer {
             if let Some(texture) = self.textures.get(key) {
+                pass.set_scissor_rect(x, y, w, h);
                 pass.set_bind_group(0, &texture.bind_group, &[]);
                 pass.draw(0..4, index..index + 1);
             }
