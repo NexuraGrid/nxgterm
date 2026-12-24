@@ -22,7 +22,7 @@ Each item is meant to become its own OpenSpec change
 | 8 | P1 | ~~Font fallback for missing glyphs~~ (0.2.0); ~~underline styles, strikethrough, overline, dim, hidden~~ (T8a); ~~italic~~ (0.19) | rendering |
 | 9 | P1 | ~~Mouse reporting~~ (0.2.0); full key encoding still open | terminal-core |
 | 10 | P1 | OSC support: title, OSC 7, OSC 8, OSC 52 | terminal-core |
-| 11 | P1 | ~~Kitty unicode placeholders~~ (0.19); passing images through ngmux still open, in its repository | inline-images |
+| 11 | P1 | ~~Kitty unicode placeholders~~ (0.19) | inline-images |
 | 12 | P1 | Performance: benchmark, damage tracking, frame pacing | rendering |
 | 13 | P1 | Code signing: Authenticode and Apple notarization | packaging |
 | 14 | P1 | Publish to AUR, COPR, winget and Homebrew (manifests ready for 0.3.0) | packaging |
@@ -186,7 +186,7 @@ OSC 8 hyperlinks (and plain URLs) open with Ctrl+click since
 
 ### 11. Kitty unicode placeholders
 
-**Status: Partial.** nxgterm draws them since 0.19. ngmux still drops the image data (APC strings) and gives each combining mark its own cell, so images inside it also need changes there.
+**Status: Done.** nxgterm draws them since 0.19, and ngmux passes them on since NexuraGrid/ng_mux#42 (after its 0.11.0). Checked with Yazi inside ngmux; `kitten icat` was not tried. Yazi does not recognize nxgterm yet and needs `TERM_PROGRAM=ghostty`.
 
 **Why.** `U=1` placements are stored but not displayed, so images do not work
 inside ngmux or tmux, which is the main workflow.

@@ -624,7 +624,9 @@ nxgterm shows inline images from programs such as Yazi, `kitten icat`,
   PNG, RGB and RGBA data, sent directly (chunked, optionally zlib
   compressed), from a file or from a temporary file. Images also
   show through Unicode placeholders, for multiplexers that pass the image
-  data on to the terminal (ngmux does not yet). Animation is not supported.
+  data on to the terminal, such as ngmux newer than 0.11.0. In there, open
+  Yazi with `TERM_PROGRAM=ghostty yazi`: it does not know nxgterm yet.
+  Animation is not supported.
   Anything printed in the terminal can name a file, so files must be PNG
   (raw pixels only from temporary files made for it), the reply is the same
   for every failure, and on Windows only paths on a drive are opened. Turn
