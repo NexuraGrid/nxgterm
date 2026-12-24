@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use nxg_core::cell::PLACEHOLDER;
 use nxg_core::{Cell, Color, Cursor, CursorShape, Flags, TermSize, Terminal, Underline};
 
 use crate::frame::Frame;
@@ -278,11 +279,14 @@ pub fn is_wide(cells: &[Cell], col: usize) -> bool {
 }
 
 /// The chars drawn in `cell`, in order: its char unless blank (spaces and
-/// wide-char spacers), then the combining marks drawn over it.
+/// wide-char spacers), then the combining marks drawn over it. A cell that
+/// shows a piece of an image has none.
 pub fn glyph_chars(cell: &Cell) -> impl Iterator<Item = char> {
+    let text = cell.ch != PLACEHOLDER;
     std::iter::once(cell.ch)
         .filter(|&ch| ch != ' ')
         .chain(cell.marks.iter())
+        .filter(move |_| text)
 }
 
 /// How many cells the cursor covers: two over a wide char, else one.

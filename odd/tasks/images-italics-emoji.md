@@ -1,0 +1,33 @@
+# Feature: 0.19 images in multiplexers, italics and color emoji
+
+Branch: `feat/images-italics-emoji`. Delivery: ask-on-risk, nothing is pushed without the user.
+Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `cargo fmt --all --check`.
+
+## Specs
+
+- S1 Images. User words: "imágenes en ngmux". RECOMMENDATIONS #11: "render cells containing `U+10EEEE` with row/column diacritics and the image id in the foreground color".
+  - `U=1` placements are virtual: kept, and shown only where placeholder cells ask for them, on both renderers, also in the history.
+  - Missing diacritics are inherited from the cell to the left; the third one is the high byte of the image id.
+  - Only `d=i`, `d=n` and `d=r` delete virtual placements.
+  - Assumption: the placement id in the underline color is not read (cells have no room for it); any virtual placement of the image is used.
+- S2 Italics. User words: "itálicas". RECOMMENDATIONS #8: "italic face selection".
+  - SGR 3 text uses the italic (and bold italic) face of the family; without one, the upright face is slanted.
+  - Assumption: fallback, built-in and icon glyphs stay upright.
+- S3 Emoji. User words: "emojis".
+  - Assumption: emoji show in color: COLR v0 (Segoe UI Emoji), CBDT (Noto Color Emoji) and sbix (Apple Color Emoji), on both renderers.
+  - Assumption: a double-width char is an emoji if the color font has it; a narrow one only when followed by U+FE0F. U+FE0E asks for text.
+  - Assumption: joined sequences (families, flags, skin tones) stay as separate chars, since the grid holds one char per cell.
+
+## Tasks
+
+- T1 [S1] Unicode placeholders (inline) — done — Risk: none
+- T2 [S2] Italic faces and slant (inline) — pending
+- T3 [S3] Color emoji (inline) — pending
+- T4 [S1, S2, S3] Specs, README, full checks — pending
+
+## Log
+
+- L1 (user, verbatim, 2026-12-23): "Si merguea todo lo que llevamos por favor y despues continuamos con - 0.19: imágenes en ngmux, itálicas y emojis."
+- L2 (evidence): PRs #90 and #91 merged into main (b2c824a, 8f5fe07).
+- L3 (finding): ngmux (364e918) drops APC strings and gives every combining mark a cell (`internal/vt10x/{str,width}.go`), so images inside ngmux also need changes in that repository. Not in the scope of this branch.
+- L4 (finding): Segoe UI Emoji of Windows 10 is COLR version 0: flat colored layers, drawable with fontdue and no new dependency.

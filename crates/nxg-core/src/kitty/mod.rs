@@ -6,8 +6,9 @@
 //! file and temp-file transmission, chunking and zlib compression.
 //! Shared memory (`t=s`) and animation are refused.
 //!
-//! TODO: unicode placeholders (`U=1`) are stored but not displayed; they
-//! are what makes images work inside multiplexers (ngmux, tmux).
+//! Unicode placeholders (`U=1`) make images work inside multiplexers (ngmux,
+//! tmux): the placement is virtual, and the cells that show it are text (see
+//! [`crate::Terminal::image_parts`]).
 
 pub mod command;
 mod file;
@@ -262,10 +263,6 @@ fn find(cmd: &Command, store: &ImageStore) -> Result<u64, Failure> {
 /// Places image `key` at the cursor. Returns the cursor advance unless
 /// the command keeps the cursor still or the placement is virtual.
 fn place(cmd: &Command, key: u64, ctx: &mut Context<'_>) -> Option<(u32, u32)> {
-    if cmd.unicode {
-        // TODO: unicode placeholder placements are virtual; not displayed.
-        return None;
-    }
     let image = ctx.store.image(key)?;
     let (iw, ih) = (image.width, image.height);
     let x = cmd.x.min(iw);
@@ -297,6 +294,16 @@ fn place(cmd: &Command, key: u64, ctx: &mut Context<'_>) -> Option<(u32, u32)> {
         z: cmd.z,
         sixel: false,
     };
+    if cmd.unicode {
+        ctx.store.place_virtual(Placement {
+            row: 0,
+            col: 0,
+            offset_x: 0,
+            offset_y: 0,
+            ..placement
+        });
+        return None;
+    }
     ctx.store.place(placement);
     (!cmd.cursor_fixed).then(|| placement.span(ctx.cell))
 }
@@ -332,9 +339,11 @@ fn delete(cmd: &Command, ctx: &mut Context<'_>) {
             };
             let only = (!cmd.delete.eq_ignore_ascii_case(&b'r') && cmd.placement != 0)
                 .then_some(cmd.placement);
-            store.remove_placements(free, |p| {
-                keys.contains(&p.image) && only.is_none_or(|id| p.id == id)
-            });
+            let hit = |p: &Placement| keys.contains(&p.image) && only.is_none_or(|id| p.id == id);
+            store.remove_placements(free, hit);
+            // Only these three reach virtual placements, which have no
+            // position of their own.
+            store.remove_virtuals(free, hit);
             if free && only.is_none() {
                 for key in keys {
                     store.remove_image(key);

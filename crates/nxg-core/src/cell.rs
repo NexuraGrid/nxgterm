@@ -1,5 +1,12 @@
 //! Grid cells and their colors and attributes.
 
+use crate::diacritics::{self, DIACRITICS};
+
+/// The char of a cell that shows a piece of an image (kitty unicode
+/// placeholders). Its marks say which row and column of the image, and its
+/// foreground color which image.
+pub const PLACEHOLDER: char = '\u{10eeee}';
+
 /// A cell color. `Default` lets the renderer pick the theme's fg/bg.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Color {
@@ -108,6 +115,10 @@ pub enum Underline {
 ///
 /// The last slot of a linked cell holds its [`LinkId`] instead of a mark,
 /// for the same reason; see [`Cell::link`].
+///
+/// The marks of a [`PLACEHOLDER`] cell are up to three diacritics that
+/// stand for numbers. They are kept as numbers, ten bits each, over both
+/// slots; see [`Marks::numbers`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Marks([[u8; 3]; Marks::CAPACITY]);
 
@@ -117,6 +128,10 @@ pub type LinkId = u16;
 /// The third byte of a slot that holds a [`LinkId`]; higher than that of
 /// any char.
 const LINK_TAG: u8 = 0x80;
+
+/// The third byte of both slots of a [`PLACEHOLDER`] with numbers; also
+/// higher than that of any char.
+const NUMBERS_TAG: u8 = 0x40;
 
 impl Marks {
     pub const CAPACITY: usize = 2;
@@ -141,10 +156,42 @@ impl Marks {
     }
 
     pub fn iter(self) -> impl Iterator<Item = char> {
-        self.0
-            .into_iter()
-            .take_while(|slot| *slot != [0; 3] && slot[2] != LINK_TAG)
-            .filter_map(|[a, b, c]| char::from_u32(u32::from_le_bytes([a, b, c, 0])))
+        let mut chars = [None; 3];
+        if self.0[0][2] == NUMBERS_TAG {
+            chars = self.numbers().map(|n| Some(DIACRITICS[usize::from(n?)]));
+        } else {
+            let used = |slot: &[u8; 3]| *slot != [0; 3] && slot[2] != LINK_TAG;
+            let slots = self.0.into_iter().take_while(used);
+            for (ch, [a, b, c]) in chars.iter_mut().zip(slots) {
+                *ch = char::from_u32(u32::from_le_bytes([a, b, c, 0]));
+            }
+        }
+        chars.into_iter().flatten()
+    }
+
+    /// The numbers the marks of a [`PLACEHOLDER`] stand for: the row and the
+    /// column of the image, and the high byte of its id.
+    pub fn numbers(self) -> [Option<u16>; 3] {
+        let [[a, b, tag], [c, d, _]] = self.0;
+        if tag != NUMBERS_TAG {
+            return [None; 3];
+        }
+        let packed = u32::from_le_bytes([a, b, c, d]);
+        [0, 10, 20].map(|shift| ((packed >> shift & 0x3ff) as u16).checked_sub(1))
+    }
+
+    /// Appends the number `mark` stands for; anything else is dropped.
+    fn push_number(&mut self, mark: char) -> bool {
+        let numbers = self.numbers();
+        let free = numbers.iter().position(Option::is_none);
+        let (Some(at), Some(number)) = (free, diacritics::index(mark)) else {
+            return false;
+        };
+        let [[a, b, _], [c, d, _]] = self.0;
+        let packed = u32::from_le_bytes([a, b, c, d]) | u32::from(number + 1) << (10 * at);
+        let [a, b, c, d] = packed.to_le_bytes();
+        self.0 = [[a, b, NUMBERS_TAG], [c, d, NUMBERS_TAG]];
+        true
     }
 
     pub fn is_empty(self) -> bool {
@@ -203,6 +250,16 @@ pub fn repair_wide(row: &mut [Cell]) {
 }
 
 impl Cell {
+    /// Appends a zero-width char to the cell; returns `false` when it is
+    /// dropped (no room, or a [`PLACEHOLDER`] it says nothing to).
+    pub fn push_mark(&mut self, mark: char) -> bool {
+        if self.ch == PLACEHOLDER {
+            self.marks.push_number(mark)
+        } else {
+            self.marks.push(mark)
+        }
+    }
+
     /// The link the cell belongs to, if any.
     pub fn link(&self) -> Option<LinkId> {
         let [a, b, tag] = self.marks.0[Marks::CAPACITY - 1];
@@ -239,6 +296,26 @@ mod tests {
         }
         let mut cell = Cell::default();
         assert!(cell.marks.push('\u{0301}') && cell.marks.push('\u{10ffff}'));
+        assert_eq!(cell.link(), None);
+    }
+
+    #[test]
+    fn a_placeholder_keeps_three_numbers_and_the_cell_its_size() {
+        assert_eq!(std::mem::size_of::<Cell>(), 20);
+        let mut cell = Cell {
+            ch: PLACEHOLDER,
+            ..Cell::default()
+        };
+        assert_eq!(cell.marks.numbers(), [None; 3]);
+        assert!(!cell.push_mark('\u{301}'), "not a number");
+        let marks = [DIACRITICS[0], DIACRITICS[296], DIACRITICS[255]];
+        for (i, mark) in marks.into_iter().enumerate() {
+            assert!(cell.push_mark(mark));
+            assert!(!cell.marks.is_empty());
+            assert!(cell.marks.iter().eq(marks[..=i].iter().copied()));
+        }
+        assert_eq!(cell.marks.numbers(), [Some(0), Some(296), Some(255)]);
+        assert!(!cell.push_mark(DIACRITICS[1]), "full");
         assert_eq!(cell.link(), None);
     }
 

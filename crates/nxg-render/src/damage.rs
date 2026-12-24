@@ -152,9 +152,7 @@ impl Damage {
             layout,
             band: header.top,
             shapes: shapes.to_vec(),
-            images: panes
-                .iter()
-                .any(|pane| !pane.terminal.images().placements().is_empty()),
+            images: panes.iter().any(|pane| pane.terminal.shows_images()),
         };
         // Images may change without their rows doing so.
         let mut whole = window.images || self.window.as_ref() != Some(&window);
@@ -414,5 +412,11 @@ mod tests {
         t.advance(b"\x1b_Ga=d\x1b\\");
         assert_eq!(window.draw_one(&t), None, "the image is gone");
         assert_eq!(window.draw_one(&t), Some(vec![]));
+        t.advance(crate::images::tests::placeholders(5, (4, 4), &[]).as_bytes());
+        assert_eq!(window.draw_one(&t), None);
+        assert_eq!(window.draw_one(&t), None);
+        t.advance(b"\x1b[2J");
+        assert_eq!(window.draw_one(&t), None, "its cells are gone");
+        assert_eq!(window.draw_one(&t), Some(vec![]), "though not the image");
     }
 }

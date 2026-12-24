@@ -272,6 +272,12 @@ mod tests {
                 height: 4,
             },
             z: 0,
+            clip: PixelRect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            },
         };
         let i = instance(&draw, (10, 10), (10, 10));
         assert_eq!(i.pos, [-5, i32::MAX]);

@@ -5,6 +5,7 @@
 
 pub mod apc;
 pub mod cell;
+mod diacritics;
 pub mod fallback;
 pub mod grid;
 pub mod image;
@@ -20,5 +21,5 @@ pub mod terminal;
 pub use cell::{Cell, Color, Flags, Underline};
 pub use size::{CellPixels, SizeError, TermSize, WinSize};
 pub use terminal::{
-    Cursor, CursorShape, DEFAULT_SCROLLBACK, Link, Modes, ReportedColors, Terminal,
+    Cursor, CursorShape, DEFAULT_SCROLLBACK, ImagePart, Link, Modes, ReportedColors, Terminal,
 };

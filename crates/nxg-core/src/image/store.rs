@@ -23,6 +23,10 @@ pub struct ImageStore {
     placements: Vec<Placement>,
     /// The main screen's placements while the alternate screen is active.
     inactive: Vec<Placement>,
+    /// Virtual placements (kitty `U=1`), of both screens: how to show an
+    /// image where placeholder cells ask for it. At most one per image and
+    /// placement id.
+    virtuals: Vec<Placement>,
     bytes: usize,
     budget: usize,
     next_key: u64,
@@ -45,6 +49,7 @@ impl ImageStore {
             ids: HashMap::new(),
             placements: Vec::new(),
             inactive: Vec::new(),
+            virtuals: Vec::new(),
             bytes: 0,
             budget,
             next_key: 1,
@@ -171,6 +176,48 @@ impl ImageStore {
         }
         self.placements.retain(|p| p.image != key);
         self.inactive.retain(|p| p.image != key);
+        self.virtuals.retain(|p| p.image != key);
+    }
+
+    /// Adds a virtual placement, replacing the image's one with the same id.
+    /// Those of unknown images are ignored.
+    pub fn place_virtual(&mut self, placement: Placement) {
+        if !self.images.contains_key(&placement.image) {
+            return;
+        }
+        self.virtuals
+            .retain(|p| !(p.image == placement.image && p.id == placement.id));
+        if self.virtuals.len() >= MAX_PLACEMENTS {
+            self.virtuals.remove(0);
+        }
+        self.virtuals.push(placement);
+    }
+
+    /// The virtual placements, oldest first.
+    pub fn virtuals(&self) -> &[Placement] {
+        &self.virtuals
+    }
+
+    /// Removes the virtual placements matching `pred`; `free` as in
+    /// [`Self::remove_placements`].
+    pub fn remove_virtuals(&mut self, free: bool, pred: impl Fn(&Placement) -> bool) {
+        let hits = self.virtuals.iter().filter(|p| pred(p));
+        let gone: Vec<u64> = hits.map(|p| p.image).collect();
+        self.virtuals.retain(|p| !pred(p));
+        if free {
+            self.free_unused(gone);
+        }
+    }
+
+    /// Frees those of the images `keys` that nothing shows any more.
+    fn free_unused(&mut self, keys: Vec<u64>) {
+        for key in keys {
+            // Stashed placements still show the image on the other screen.
+            let lists = [&self.placements, &self.inactive, &self.virtuals];
+            if !lists.into_iter().flatten().any(|p| p.image == key) {
+                self.remove_image(key);
+            }
+        }
     }
 
     /// Adds a placement. A non-zero placement id replaces the image's
@@ -202,13 +249,7 @@ impl ImageStore {
             !hit
         });
         if free {
-            for key in touched {
-                // Stashed placements still show the image on the other screen.
-                let used = |list: &[Placement]| list.iter().any(|p| p.image == key);
-                if !used(&self.placements) && !used(&self.inactive) {
-                    self.remove_image(key);
-                }
-            }
+            self.free_unused(touched);
         }
     }
 
@@ -239,6 +280,7 @@ impl ImageStore {
     pub fn reset_placements(&mut self) {
         self.placements.clear();
         self.inactive.clear();
+        self.virtuals.clear();
     }
 
     /// Hides the placements of the screen being left (alternate screen

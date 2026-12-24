@@ -1,7 +1,7 @@
 //! Terminal state machine: feeds child output through a VT parser into a grid.
 
 use crate::apc::{ApcFilter, Event};
-use crate::cell::{Cell, Color, Flags, LinkId, Marks, Underline};
+use crate::cell::{Cell, Color, Flags, LinkId, Marks, PLACEHOLDER, Underline};
 use crate::image::{ImageStore, Placement, SrcRect};
 use crate::kitty::{self, Graphics};
 use crate::ports::ClipboardKind;
@@ -16,6 +16,7 @@ mod link;
 mod modes;
 mod osc;
 mod osc52;
+mod placeholder;
 mod resize;
 mod screen;
 mod scrollback;
@@ -28,6 +29,7 @@ mod title;
 pub use link::{Link, destination, is_openable};
 pub use modes::Modes;
 use modes::MouseModes;
+pub use placeholder::ImagePart;
 use screen::Screen;
 pub use scrollback::DEFAULT_SCROLLBACK;
 use scrollback::Scrollback;
@@ -345,7 +347,7 @@ impl State {
                 }
             }
             None => {
-                cell.marks.push(mark);
+                cell.push_mark(mark);
             }
         }
         self.damage(row, row);
@@ -520,7 +522,7 @@ impl State {
                 n @ 100..=107 => self.pen.bg = Color::Indexed((n - 100 + 8) as u8),
                 39 => self.pen.fg = Color::Default,
                 49 => self.pen.bg = Color::Default,
-                n @ (38 | 48) => {
+                n @ (38 | 48 | 58) => {
                     let color = if param.len() > 1 {
                         extended_color_colon(&param[1..])
                     } else {
@@ -529,10 +531,12 @@ impl State {
                         color
                     };
                     if let Some(color) = color {
-                        if n == 38 {
-                            self.pen.fg = color;
-                        } else {
-                            self.pen.bg = color;
+                        match n {
+                            38 => self.pen.fg = color,
+                            48 => self.pen.bg = color,
+                            // The underline color is not kept, but its
+                            // parameters are not attributes.
+                            _ => {}
                         }
                     }
                 }
@@ -649,9 +653,11 @@ impl vte::Perform for State {
         if last + 1 < cells.len() && cells[last].flags.contains(Flags::WIDE) {
             cells[last + 1].unwide();
         }
+        // The marks of a placeholder leave no room for a link.
+        let link = self.link.filter(|_| ch != PLACEHOLDER);
         cells[first] = Cell {
             ch,
-            marks: Marks::linked(self.link),
+            marks: Marks::linked(link),
             ..pen
         };
         if wide {
