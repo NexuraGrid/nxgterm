@@ -2,8 +2,9 @@
 
 use std::ops::Range;
 
-use nxg_core::{Flags, Terminal};
+use nxg_core::Terminal;
 
+use crate::font::Face;
 use crate::frame::Frame;
 use crate::images;
 use crate::paint::{self, CellSize, Layout, Look};
@@ -143,10 +144,10 @@ impl CpuRenderer {
                     continue;
                 }
                 let (x, y) = (i64::from(x), i64::from(y));
-                let bold = c.flags.contains(Flags::BOLD);
+                let face = c.flags.into();
                 let wide = paint::is_wide(cells, col);
                 for ch in paint::glyph_chars(c) {
-                    self.draw_glyph(frame, ch, bold, wide, (x, y), &reach, fg);
+                    self.draw_glyph(frame, ch, face, wide, (x, y), &reach, fg);
                 }
             }
         }
@@ -159,14 +160,14 @@ impl CpuRenderer {
         &mut self,
         frame: &mut Frame<'_>,
         ch: char,
-        bold: bool,
+        face: Face,
         wide: bool,
         (x, y): (i64, i64),
         reach: &Range<i64>,
         fg: u32,
     ) {
         let baseline = i64::from(self.style.font.baseline());
-        let glyph = self.style.font.glyph(ch, bold, wide);
+        let glyph = self.style.font.glyph(ch, face, wide);
         let left = x + i64::from(glyph.xmin);
         let top = y + baseline - i64::from(glyph.ymin) - glyph.height as i64;
         let rows = glyph.coverage.chunks_exact(glyph.width.max(1));

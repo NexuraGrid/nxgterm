@@ -1,7 +1,8 @@
 //! Per-frame instance data: one textured or solid quad per instance.
 
-use nxg_core::{Flags, Terminal};
+use nxg_core::Terminal;
 
+use crate::font::Face;
 use crate::paint::{self, Layout, Look};
 use crate::palette::{Palette, Rgb};
 use crate::shape::{Mask, Shape};
@@ -60,7 +61,7 @@ pub struct Quads {
 /// pixel; the default background comes from the clear color instead (see
 /// [`background_quad`]).
 ///
-/// `glyph` returns the atlas slot for `(char, bold, wide)`, `None` for glyphs
+/// `glyph` returns the atlas slot for `(char, face, wide)`, `None` for glyphs
 /// without ink, or [`AtlasFull`].
 pub fn build<F>(
     term: &Terminal,
@@ -71,7 +72,7 @@ pub fn build<F>(
     glyph: F,
 ) -> Result<Quads, AtlasFull>
 where
-    F: FnMut(char, bool, bool) -> Result<Option<GlyphSlot>, AtlasFull>,
+    F: FnMut(char, Face, bool) -> Result<Option<GlyphSlot>, AtlasFull>,
 {
     build_look(term, palette, layout, baseline, opaque, Look::ACTIVE, glyph)
 }
@@ -89,7 +90,7 @@ pub fn build_look<F>(
     glyph: F,
 ) -> Result<Quads, AtlasFull>
 where
-    F: FnMut(char, bool, bool) -> Result<Option<GlyphSlot>, AtlasFull>,
+    F: FnMut(char, Face, bool) -> Result<Option<GlyphSlot>, AtlasFull>,
 {
     let mut glyph = glyph;
     let rows = term.size().rows();
@@ -164,7 +165,7 @@ where
                 continue;
             }
             for ch in paint::glyph_chars(c) {
-                let Some(slot) = glyph(ch, c.flags.contains(Flags::BOLD), wide)? else {
+                let Some(slot) = glyph(ch, c.flags.into(), wide)? else {
                     continue;
                 };
                 instances.push(Instance {
@@ -284,13 +285,13 @@ mod tests {
     }
 
     /// A 4x6 glyph sitting 1px right of the pen and 2px above the baseline.
-    fn slot(ch: char, bold: bool, _wide: bool) -> Result<Option<GlyphSlot>, AtlasFull> {
+    fn slot(ch: char, face: Face, _wide: bool) -> Result<Option<GlyphSlot>, AtlasFull> {
         Ok(Some(GlyphSlot {
             xmin: 1,
             ymin: 2,
             width: 4,
             height: 6,
-            uv: [ch as u32, u32::from(bold)],
+            uv: [ch as u32, u32::from(face.bold) + 2 * u32::from(face.italic)],
         }))
     }
 
@@ -447,6 +448,14 @@ mod tests {
         assert_eq!(instances.len(), 1);
         assert_eq!(instances[0].uv, ['B' as u32, 1]);
         assert_eq!(instances[0].color, palette.ansi[9]);
+    }
+
+    #[test]
+    fn italic_uses_the_italic_face() {
+        let term = term(3, 1, b"\x1b[?25l\x1b[3mI\x1b[1mB\x1b[23mb");
+        let quads = build(&term, &Palette::default(), FLUSH, BASELINE, false, slot).unwrap();
+        let faces: Vec<u32> = quads.instances.iter().map(|i| i.uv[1]).collect();
+        assert_eq!(faces, [2, 3, 1]);
     }
 
     #[test]

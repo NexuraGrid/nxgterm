@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use fontdb::{Database, Family, Query, Source, Weight};
+use nxg_core::Flags;
 
 use crate::builtin;
 use crate::paint::CellSize;
@@ -74,6 +75,83 @@ pub struct Glyph {
     pub width: usize,
     pub height: usize,
     pub coverage: Vec<u8>,
+}
+
+impl Glyph {
+    /// The glyph leaning right by [`SLANT`], around `pivot` pixels above the
+    /// baseline so that it stays about centered in its cell.
+    fn slanted(self, pivot: f32) -> Self {
+        if self.width == 0 || self.height == 0 {
+            return self;
+        }
+        // How far right the row `y` from the top goes.
+        let top = self.ymin as f32 + self.height as f32 - 0.5;
+        let shift = |y: usize| (top - y as f32 - pivot) * SLANT;
+        let left = shift(self.height - 1).floor();
+        let width = self.width + (shift(0) - left).ceil() as usize + 1;
+        let mut coverage = vec![0; width * self.height];
+        let rows = self.coverage.chunks_exact(self.width);
+        for (y, (from, to)) in rows.zip(coverage.chunks_exact_mut(width)).enumerate() {
+            let shift = shift(y) - left;
+            let whole = shift as usize;
+            let part = shift.fract();
+            // Each pixel is spread over the two it now lies on.
+            for (x, &alpha) in from.iter().enumerate() {
+                let moved = (f32::from(alpha) * part).round() as u8;
+                to[x + whole] += alpha - moved;
+                to[x + whole + 1] += moved;
+            }
+        }
+        Self {
+            xmin: self.xmin + left as i32,
+            width,
+            coverage,
+            ..self
+        }
+    }
+}
+
+/// Pixels to the right per pixel up in slanted text, for families without
+/// an italic face: about 11 degrees.
+const SLANT: f32 = 0.2;
+
+/// Which face of the family draws a glyph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Face {
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl Face {
+    pub const REGULAR: Self = Self {
+        bold: false,
+        italic: false,
+    };
+    pub const BOLD: Self = Self {
+        bold: true,
+        italic: false,
+    };
+    pub const ITALIC: Self = Self {
+        bold: false,
+        italic: true,
+    };
+}
+
+impl From<Flags> for Face {
+    fn from(flags: Flags) -> Self {
+        Self {
+            bold: flags.contains(Flags::BOLD),
+            italic: flags.contains(Flags::ITALIC),
+        }
+    }
+}
+
+/// The italic faces of a family, parsed when first used: most sessions show
+/// little italic text or none.
+#[derive(Debug, Clone, Default)]
+struct Italics {
+    regular: Option<Arc<FallbackFace>>,
+    bold: Option<Arc<FallbackFace>>,
 }
 
 /// Font coverage bitmaps kept per [`Font`] before its cache is cleared
@@ -325,6 +403,7 @@ pub struct FontFaces {
     requested: Option<String>,
     regular: FaceData,
     bold: Option<FaceData>,
+    italics: Italics,
     fallback_families: Vec<String>,
     /// Parsed on first use: fontdue rasterizes a face at any size.
     fallbacks: Arc<[FallbackFace]>,
@@ -339,6 +418,7 @@ impl fmt::Debug for FontFaces {
             .field("family", &self.family)
             .field("requested", &self.requested)
             .field("bold", &self.bold.is_some())
+            .field("italics", &self.italics)
             .field("fallbacks", &self.fallback_families)
             .finish_non_exhaustive()
     }
@@ -349,7 +429,8 @@ impl FontFaces {
     /// [`first_available`]), falling back to the system monospace font and
     /// then a list of common monospace families. The bold face comes from
     /// the same family as the regular one, or is absent (bold text then
-    /// uses the regular face).
+    /// uses the regular face). So do the italic ones; without them italic
+    /// text is the upright face, slanted.
     ///
     /// Glyphs missing from that family are looked up in the installed
     /// `fallback` families, then in the installed built-in ones (see
@@ -386,6 +467,32 @@ impl FontFaces {
         let bold = query(&[Family::Name(&name)], Weight::BOLD)
             .filter(|&id| id != regular_id)
             .and_then(load);
+        // Read and parsed on first use (see [`FallbackFace`]).
+        let lazy = |id| {
+            let (source, index) = db.face_source(id)?;
+            let source = match source {
+                Source::Binary(data) => FaceSource::Data(data),
+                Source::File(path) | Source::SharedFile(path, _) => FaceSource::File(path),
+            };
+            Some(FallbackFace::new(source, index))
+        };
+        let italic = |weight| {
+            let id = db.query(&Query {
+                families: &[Family::Name(&name)],
+                weight,
+                style: fontdb::Style::Italic,
+                ..Query::default()
+            })?;
+            // The query settles for an upright face, or another weight.
+            let face = db.face(id)?;
+            let heavy = |weight: Weight| weight >= Weight::SEMIBOLD;
+            let fits = face.style != fontdb::Style::Normal && heavy(face.weight) == heavy(weight);
+            fits.then(|| lazy(id).map(Arc::new)).flatten()
+        };
+        let italics = Italics {
+            regular: italic(Weight::NORMAL),
+            bold: italic(Weight::BOLD),
+        };
         let mut installed: Vec<String> = db
             .faces()
             .filter_map(|face| face.families.first())
@@ -404,14 +511,9 @@ impl FontFaces {
                 continue;
             }
             seen.push(id);
-            // Read and parsed on first use (see [`FallbackFace`]).
-            if let Some((source, index)) = db.face_source(id) {
-                let source = match source {
-                    Source::Binary(data) => FaceSource::Data(data),
-                    Source::File(path) | Source::SharedFile(path, _) => FaceSource::File(path),
-                };
+            if let Some(face) = lazy(id) {
                 fallback_families.push(candidate);
-                fallbacks.push(FallbackFace::new(source, index));
+                fallbacks.push(face);
             }
         }
         Ok(Self {
@@ -419,6 +521,7 @@ impl FontFaces {
             requested: requested.map(str::to_owned),
             regular,
             bold,
+            italics,
             fallback_families,
             fallbacks: fallbacks.into(),
             parsed: Arc::default(),
@@ -434,6 +537,7 @@ impl FontFaces {
             requested: None,
             regular: (regular.into(), 0),
             bold: bold.map(|data| (data.into(), 0)),
+            italics: Italics::default(),
             fallback_families: Vec::new(),
             fallbacks: fallbacks.into(),
             parsed: Arc::default(),
@@ -483,7 +587,9 @@ impl FontFaces {
                 primary
             }
         };
-        Ok(Font::with_primary(primary, px)?.with_fallbacks(self.fallbacks.clone()))
+        let mut font = Font::with_primary(primary, px)?.with_fallbacks(self.fallbacks.clone());
+        font.italics = self.italics.clone();
+        Ok(font)
     }
 }
 
@@ -574,6 +680,7 @@ fn family_order(requested: Option<&str>) -> Vec<Family<'_>> {
 /// empty glyph cache.
 pub struct Font {
     primary: Arc<Primary>,
+    italics: Italics,
     fallbacks: Arc<[FallbackFace]>,
     px: f32,
     cell: CellSize,
@@ -582,7 +689,7 @@ pub struct Font {
     /// Draw box drawing, block, sextant and powerline chars with
     /// [`builtin`] instead of the faces.
     builtin: bool,
-    cache: HashMap<(char, bool, bool), Glyph>,
+    cache: HashMap<(char, Face, bool), Glyph>,
     /// Coverage bytes in `cache`.
     cache_bytes: usize,
     /// `cache` is cleared before it would pass this many bytes.
@@ -593,6 +700,7 @@ impl Clone for Font {
     fn clone(&self) -> Self {
         Self {
             primary: Arc::clone(&self.primary),
+            italics: self.italics.clone(),
             fallbacks: Arc::clone(&self.fallbacks),
             px: self.px,
             cell: self.cell,
@@ -644,6 +752,7 @@ impl Font {
         };
         Ok(Self {
             primary,
+            italics: Italics::default(),
             fallbacks: Arc::new([]),
             px,
             cell,
@@ -689,23 +798,29 @@ impl Font {
         self
     }
 
-    /// The rasterized glyph for `ch`, from the bold face when available.
-    /// The first face that has `ch` draws it: bold (when asked), regular,
-    /// then the fallbacks; a fallback glyph that rasterizes blank (e.g. a
+    /// The rasterized glyph for `ch`, from the bold and italic `face` when
+    /// available. The first one that has `ch` draws it: italic, bold (when
+    /// asked), regular, then the fallbacks. Letters and symbols of a family
+    /// without that italic face are slanted; private use chars (icons) and
+    /// fallback glyphs stay upright; a fallback glyph that rasterizes blank (e.g. a
     /// color-only emoji) is skipped. Without any, the primary face draws
     /// its missing-glyph box. A `wide` glyph (a double-width cell) is
     /// fitted into two cells. A zero-width char (a combining mark, see
     /// [`Font::mark`]) is centered in its base's cells instead. Box drawing,
     /// block, sextant and powerline chars are drawn by [`builtin`] to fill
     /// the cells exactly, unless turned off (see
-    /// [`Font::with_builtin_glyphs`]); bold does not change them. The
+    /// [`Font::with_builtin_glyphs`]); `face` does not change them. The
     /// result is cached per character; the cache is cleared before it
     /// would pass 4 MiB and refills as glyphs are drawn.
-    pub fn glyph(&mut self, ch: char, bold: bool, wide: bool) -> &Glyph {
-        let bold = bold && !self.is_builtin(ch);
-        let key = (ch, bold, wide);
+    pub fn glyph(&mut self, ch: char, face: Face, wide: bool) -> &Glyph {
+        let face = if self.is_builtin(ch) {
+            Face::REGULAR
+        } else {
+            face
+        };
+        let key = (ch, face, wide);
         if !self.cache.contains_key(&key) {
-            let glyph = self.rasterize(ch, bold, wide);
+            let glyph = self.rasterize(ch, face, wide);
             let size = glyph.coverage.len();
             if self.cache_bytes + size > self.cache_budget {
                 self.clear_cache();
@@ -720,7 +835,7 @@ impl Font {
         self.builtin && builtin::supports(ch)
     }
 
-    fn rasterize(&self, ch: char, bold: bool, wide: bool) -> Glyph {
+    fn rasterize(&self, ch: char, Face { bold, italic }: Face, wide: bool) -> Glyph {
         if self.is_builtin(ch)
             && let Some(coverage) = builtin::coverage(ch, self.cell, wide)
         {
@@ -738,12 +853,27 @@ impl Font {
         if nxg_core::cell::is_zero_width(ch) {
             return self.mark(ch, bold, 1 + u32::from(wide));
         }
+        let italic_face = match bold {
+            true => &self.italics.bold,
+            false => &self.italics.regular,
+        };
+        let italic_face = italic_face.as_ref().filter(|face| italic && !face.failed());
+        if let Some(face) = italic_face.and_then(|face| face.get_for(ch)) {
+            return raster(face, ch, self.px, 0);
+        }
         let has = |face: &fontdue::Font| face.lookup_glyph_index(ch) != 0;
         if let Some(face) = [primary, &self.primary.regular]
             .into_iter()
             .find(|face| has(face))
         {
-            return raster(face, ch, self.px, 0);
+            let glyph = raster(face, ch, self.px, 0);
+            // A char that only the italic face lacks stays as it is.
+            let slant = italic && italic_face.is_none_or(|face| face.failed());
+            return if slant && !is_private(ch) {
+                glyph.slanted(self.baseline as f32 / 3.0)
+            } else {
+                glyph
+            };
         }
         self.fallbacks
             .iter()
@@ -823,6 +953,11 @@ fn is_invisible(ch: char) -> bool {
         | '\u{e0000}'..='\u{e0fff}')
 }
 
+/// Private use chars: icons in patched fonts.
+fn is_private(ch: char) -> bool {
+    matches!(ch, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..)
+}
+
 /// `ch` from `face` at `px`, moved right by `shift` pixels.
 fn raster(face: &fontdue::Font, ch: char, px: f32, shift: i32) -> Glyph {
     let (metrics, coverage) = face.rasterize(ch, px);
@@ -845,6 +980,78 @@ mod tests {
         Font::system(DEFAULT_PX).ok()
     }
 
+    /// The mean column of the ink in the top and the bottom rows of `glyph`,
+    /// from the pen.
+    fn lean(glyph: &Glyph) -> (f32, f32) {
+        let mean = |row: &[u8]| {
+            let total: f32 = row.iter().map(|&a| f32::from(a)).sum();
+            let at = row.iter().enumerate();
+            let sum: f32 = at.map(|(x, &a)| x as f32 * f32::from(a)).sum();
+            sum / total + glyph.xmin as f32
+        };
+        let rows: Vec<&[u8]> = glyph
+            .coverage
+            .chunks_exact(glyph.width)
+            .filter(|row| row.iter().any(|&a| a > 0))
+            .collect();
+        (mean(rows[0]), mean(rows[rows.len() - 1]))
+    }
+
+    #[test]
+    fn italic_text_is_slanted_without_an_italic_face() {
+        const ICON: char = '\u{e0b9}';
+        let regular = test_font::box_font(&['M', ICON], 600);
+        let mut font = Font::from_bytes(regular, 0, None, 20.0)
+            .unwrap()
+            .with_builtin_glyphs(false);
+        let upright = font.glyph('M', Face::REGULAR, false).clone();
+        let slanted = font.glyph('M', Face::ITALIC, false).clone();
+        let ((top, bottom), (at, _)) = (lean(&slanted), lean(&upright));
+        assert!(top > at + 1.0 && bottom < at - 0.5, "{top} {at} {bottom}");
+        assert_eq!(
+            (slanted.ymin, slanted.height),
+            (upright.ymin, upright.height)
+        );
+        let ink = |glyph: &Glyph| glyph.coverage.iter().map(|&a| u32::from(a)).sum::<u32>();
+        assert_eq!(ink(&slanted), ink(&upright), "no ink is lost");
+        let icon = font.glyph(ICON, Face::REGULAR, false).clone();
+        assert_eq!(
+            font.glyph(ICON, Face::ITALIC, false).coverage,
+            icon.coverage
+        );
+    }
+
+    #[test]
+    fn italic_text_uses_the_italic_faces_that_have_the_char() {
+        let regular = test_font::box_font(&['M', 'x'], 600);
+        let bold = test_font::box_font(&['M', 'x'], 600);
+        let mut font = Font::from_bytes(regular, 0, Some((bold, 0)), 20.0).unwrap();
+        // Thinner than the others, and only with an M.
+        let italic = test_font::ink_font(&['M'], 600, 250, 350);
+        font.italics.regular = Some(Arc::new(FallbackFace::from_bytes(italic, 0)));
+        let upright = font.glyph('M', Face::REGULAR, false).clone();
+        assert!(!font.italics.regular.as_ref().unwrap().is_parsed(), "lazy");
+        let italic = font.glyph('M', Face::ITALIC, false).clone();
+        assert!(italic.width < upright.width);
+        let x = font.glyph('x', Face::REGULAR, false).clone();
+        let same = font.glyph('x', Face::ITALIC, false);
+        assert_eq!(same.coverage, x.coverage, "not slanted beside real italics");
+        let both = Face {
+            bold: true,
+            italic: true,
+        };
+        let (top, bottom) = lean(font.glyph('M', both, false));
+        assert!(
+            top > bottom + 1.0,
+            "no bold italic face: the bold one leans"
+        );
+        // A broken face counts as none.
+        font.italics.regular = Some(Arc::new(FallbackFace::from_bytes(vec![0; 9], 0)));
+        font.clear_cache();
+        let (top, bottom) = lean(font.glyph('M', Face::ITALIC, false));
+        assert!(top > bottom + 1.0);
+    }
+
     #[test]
     fn computes_positive_cell_size() {
         let Some(font) = system_font() else { return };
@@ -858,10 +1065,10 @@ mod tests {
         let Some(mut font) = system_font() else {
             return;
         };
-        let glyph = font.glyph('A', false, false);
+        let glyph = font.glyph('A', Face::REGULAR, false);
         assert!(glyph.width > 0 && glyph.coverage.iter().any(|&a| a > 0));
         assert!(
-            font.glyph(' ', true, false)
+            font.glyph(' ', Face::BOLD, false)
                 .coverage
                 .iter()
                 .all(|&a| a == 0)
@@ -963,8 +1170,8 @@ mod tests {
     #[test]
     fn missing_glyph_without_fallback_is_blank() {
         let mut font = box_fonts(&['M'], &[]);
-        assert!(inked(font.glyph('M', false, false)));
-        assert!(!inked(font.glyph(ICON, false, false)));
+        assert!(inked(font.glyph('M', Face::REGULAR, false)));
+        assert!(!inked(font.glyph(ICON, Face::REGULAR, false)));
     }
 
     #[test]
@@ -976,10 +1183,10 @@ mod tests {
         let primary_cell = box_fonts(&['M'], &[]).cell_size();
         assert_eq!(font.cell_size(), primary_cell, "fallbacks keep the cell");
         // 400-unit face: 200 units (4 px) of ink, centered in the 12 px cell.
-        let icon = font.glyph(ICON, false, false).clone();
+        let icon = font.glyph(ICON, Face::REGULAR, false).clone();
         assert!(inked(&icon));
         assert_eq!((icon.xmin, icon.width), (4, 4));
-        let y = font.glyph('y', false, false);
+        let y = font.glyph('y', Face::REGULAR, false);
         assert_eq!((y.xmin, y.width), (2, 8), "only the last face has it");
     }
 
@@ -1002,11 +1209,11 @@ mod tests {
         )
         .unwrap();
         for mut font in [fallback, primary] {
-            let narrow = font.glyph(ACUTE, false, false).clone();
+            let narrow = font.glyph(ACUTE, Face::REGULAR, false).clone();
             assert!(inked(&narrow));
             // (12 - 4) / 2 in one cell, (24 - 4) / 2 across two.
             assert_eq!((narrow.xmin, narrow.width), (4, 4));
-            let wide = font.glyph(ACUTE, false, true);
+            let wide = font.glyph(ACUTE, Face::REGULAR, true);
             assert_eq!((wide.xmin, wide.width), (10, 4));
         }
     }
@@ -1016,14 +1223,14 @@ mod tests {
         let invisible = ['\u{200d}', '\u{fe0f}', '\u{e0101}'];
         let mut font = Font::from_bytes(test_font::box_font(&invisible, 600), 0, None, PX).unwrap();
         for ch in invisible {
-            assert!(!inked(font.glyph(ch, false, false)), "{ch:?}");
+            assert!(!inked(font.glyph(ch, Face::REGULAR, false)), "{ch:?}");
         }
     }
 
     #[test]
     fn primary_glyphs_win_over_fallbacks() {
         let mut font = box_fonts(&['M'], &[(&['M'], 400)]);
-        let m = font.glyph('M', false, false);
+        let m = font.glyph('M', Face::REGULAR, false);
         assert_eq!((m.xmin, m.width), (2, 8));
     }
 
@@ -1031,7 +1238,7 @@ mod tests {
     fn wide_fallback_glyphs_are_scaled_into_the_cell() {
         let mut font = box_fonts(&['M'], &[(&[ICON], 1500)]);
         let cell = font.cell_size();
-        let icon = font.glyph(ICON, false, false).clone();
+        let icon = font.glyph(ICON, Face::REGULAR, false).clone();
         assert!(inked(&icon));
         assert!(icon.xmin >= 0, "starts inside the cell: {}", icon.xmin);
         assert!(icon.xmin + icon.width as i32 <= cell.width as i32);
@@ -1042,8 +1249,8 @@ mod tests {
     fn wide_glyphs_are_fitted_into_two_cells() {
         let mut font = box_fonts(&['M'], &[(&[ICON], 1500)]);
         let cell = font.cell_size().width as i32;
-        let narrow = font.glyph(ICON, false, false).clone();
-        let wide = font.glyph(ICON, false, true).clone();
+        let narrow = font.glyph(ICON, Face::REGULAR, false).clone();
+        let wide = font.glyph(ICON, Face::REGULAR, true).clone();
         assert!(
             wide.width > narrow.width,
             "cached apart from the narrow one"
@@ -1061,7 +1268,7 @@ mod tests {
         let regular = test_font::box_font(&['M', 'A'], 600);
         let bold = test_font::box_font(&['M'], 600);
         let mut font = Font::from_bytes(regular, 0, Some((bold, 0)), PX).unwrap();
-        assert!(inked(font.glyph('A', true, false)));
+        assert!(inked(font.glyph('A', Face::BOLD, false)));
     }
 
     #[test]
@@ -1071,25 +1278,25 @@ mod tests {
         let (width, height) = (cell.width as usize, cell.height as usize);
         // Placed at pen x + xmin and baseline - ymin - height: the cell origin.
         let top = font.baseline() - cell.height as i32;
-        for bold in [false, true] {
-            let full = font.glyph('█', bold, false);
-            assert_eq!((full.xmin, full.ymin), (0, top), "bold {bold}");
+        for face in [Face::REGULAR, Face::BOLD, Face::ITALIC] {
+            let full = font.glyph('█', face, false);
+            assert_eq!((full.xmin, full.ymin), (0, top), "{face:?}");
             assert_eq!((full.width, full.height), (width, height));
             assert!(full.coverage.iter().all(|&a| a == 255));
         }
-        let wide = font.glyph('█', false, true);
+        let wide = font.glyph('█', Face::REGULAR, true);
         assert_eq!((wide.width, wide.height), (2 * width, height));
-        let line = font.glyph('─', false, false);
+        let line = font.glyph('─', Face::REGULAR, false);
         assert_eq!((line.xmin, line.width), (0, width), "edge to edge");
     }
 
     #[test]
     fn built_in_glyphs_can_be_turned_off() {
         let mut font = box_fonts(&['M', '█'], &[]).with_builtin_glyphs(false);
-        let full = font.glyph('█', false, false);
+        let full = font.glyph('█', Face::REGULAR, false);
         assert_eq!((full.xmin, full.width), (2, 8), "the font's own box");
         let mut font = font.with_builtin_glyphs(true);
-        assert_eq!(font.glyph('█', false, false).xmin, 0);
+        assert_eq!(font.glyph('█', Face::REGULAR, false).xmin, 0);
     }
 
     /// Faces of box glyphs: `primary` with a bold face, plus one
@@ -1122,7 +1329,7 @@ mod tests {
     #[test]
     fn a_cloned_font_shares_its_faces_and_not_its_cache() {
         let mut font = box_fonts(&['M'], &[]);
-        font.glyph('M', false, false);
+        font.glyph('M', Face::REGULAR, false);
         let copy = font.clone();
         assert!(copy.shares_faces(&font));
         assert!(copy.cache.is_empty(), "the clone rasterizes on its own");
@@ -1140,11 +1347,11 @@ mod tests {
                 .collect()
         };
         assert_eq!(parsed(&faces), [false, false], "none parsed up front");
-        font.glyph('M', false, false);
+        font.glyph('M', Face::REGULAR, false);
         assert_eq!(parsed(&faces), [false, false], "the primary has M");
-        assert!(inked(font.glyph('x', false, false)));
+        assert!(inked(font.glyph('x', Face::REGULAR, false)));
         assert_eq!(parsed(&faces), [true, false]);
-        assert!(inked(font.glyph(ICON, false, false)));
+        assert!(inked(font.glyph(ICON, Face::REGULAR, false)));
         assert_eq!(parsed(&faces), [true, true]);
         let other = faces.font(PX * 2.0).unwrap();
         assert!(Arc::ptr_eq(&other.fallbacks, &font.fallbacks), "shared");
@@ -1156,7 +1363,7 @@ mod tests {
         let good = FallbackFace::from_bytes(test_font::box_font(&[ICON], 600), 0);
         let mut font = box_fonts(&['M'], &[]).with_fallbacks(vec![broken, good].into());
         assert!(
-            inked(font.glyph(ICON, false, false)),
+            inked(font.glyph(ICON, Face::REGULAR, false)),
             "the next face draws it"
         );
         assert!(font.fallbacks[0].failed());
@@ -1167,14 +1374,14 @@ mod tests {
     fn a_char_no_fallback_has_parses_none_of_them() {
         let faces = box_faces(&['M'], &[&['x'], &['y'], &[ICON]]);
         let mut font = faces.font(PX).unwrap();
-        assert!(!inked(font.glyph('\u{2603}', false, false)));
-        assert!(!inked(font.glyph(ACUTE, false, false)), "marks too");
+        assert!(!inked(font.glyph('\u{2603}', Face::REGULAR, false)));
+        assert!(!inked(font.glyph(ACUTE, Face::REGULAR, false)), "marks too");
         assert!(
             faces.fallbacks.iter().all(|face| !face.is_parsed()),
             "{:?}",
             faces.fallbacks
         );
-        assert!(inked(font.glyph(ICON, false, false)));
+        assert!(inked(font.glyph(ICON, Face::REGULAR, false)));
         let parsed: Vec<bool> = faces
             .fallbacks
             .iter()
@@ -1191,7 +1398,7 @@ mod tests {
         );
         let good = FallbackFace::from_bytes(test_font::box_font(&[ICON], 600), 0);
         let mut font = box_fonts(&['M'], &[]).with_fallbacks(vec![missing, good].into());
-        assert!(inked(font.glyph(ICON, false, false)));
+        assert!(inked(font.glyph(ICON, Face::REGULAR, false)));
         assert!(font.fallbacks[0].failed());
         assert!(!font.fallbacks[0].is_parsed());
     }
@@ -1200,7 +1407,7 @@ mod tests {
     fn a_fallback_index_past_the_collection_is_remembered_as_failed() {
         let face = FallbackFace::from_bytes(test_font::box_font(&[ICON], 600), 3);
         let mut font = box_fonts(&['M'], &[]).with_fallbacks(vec![face].into());
-        assert!(!inked(font.glyph(ICON, false, false)));
+        assert!(!inked(font.glyph(ICON, Face::REGULAR, false)));
         assert!(font.fallbacks[0].failed());
     }
 
@@ -1288,16 +1495,16 @@ mod tests {
     fn the_glyph_cache_is_cleared_past_its_byte_budget() {
         let chars: Vec<char> = ('a'..='z').collect();
         let mut font = box_fonts(&chars, &[]);
-        let one = font.glyph('a', false, false).coverage.len();
+        let one = font.glyph('a', Face::REGULAR, false).coverage.len();
         font.cache_budget = one * 4;
         for &ch in &chars {
-            let glyph = font.glyph(ch, false, false);
+            let glyph = font.glyph(ch, Face::REGULAR, false);
             assert!(inked(glyph), "{ch}");
             assert!(font.cache_bytes <= font.cache_budget, "{ch}");
         }
         assert!(font.cache.len() <= 4);
         assert!(
-            font.cache.contains_key(&('z', false, false)),
+            font.cache.contains_key(&('z', Face::REGULAR, false)),
             "the last stays"
         );
     }
