@@ -24,7 +24,9 @@ const INITIAL_INSTANCES: u64 = 4096;
 pub struct Painter {
     pipeline: wgpu::RenderPipeline,
     image_pipeline: wgpu::RenderPipeline,
+    /// Of the glyph quads and of the images.
     layout: wgpu::BindGroupLayout,
+    image_layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
     globals: wgpu::Buffer,
     instances: wgpu::Buffer,
@@ -71,36 +73,16 @@ impl Painter {
             label: Some("quad"),
             source: wgpu::ShaderSource::Wgsl(include_str!("quad.wgsl").into()),
         });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("quad"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("quad"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
+        // The coverage and color atlases, or one image.
+        let layout = bind_group_layout(device, 2);
+        let image_layout = bind_group_layout(device, 1);
+        let pipeline_layout = |layout| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("quad"),
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            })
+        };
         let attributes = wgpu::vertex_attr_array![
             0 => Sint32x2,
             1 => Uint32x2,
@@ -110,7 +92,7 @@ impl Painter {
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("quad"),
-            layout: Some(&pipeline_layout),
+            layout: Some(&pipeline_layout(&layout)),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
@@ -140,7 +122,7 @@ impl Painter {
             multiview_mask: None,
             cache: None,
         });
-        let image_pipeline = image_pipeline(device, &pipeline_layout, format);
+        let image_pipeline = image_pipeline(device, &pipeline_layout(&image_layout), format);
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
             size: 16,
@@ -153,6 +135,7 @@ impl Painter {
             pipeline,
             image_pipeline,
             layout,
+            image_layout,
             bind_group,
             globals,
             instances: instance_buffer(device, INITIAL_INSTANCES * INSTANCE_SIZE as u64),
@@ -214,7 +197,7 @@ impl Painter {
             quads: instances,
             panes: ranges,
             tail_start,
-        } = self.build(&gpu.queue, header, panes, overlay, shapes);
+        } = self.build(gpu, header, panes, overlay, shapes);
         let bytes = instance::to_bytes(&instances);
         if bytes.len() as u64 > self.instances.size() {
             let size = (bytes.len() as u64).next_power_of_two();
@@ -315,7 +298,7 @@ impl Painter {
                     let texture = self.textures.get_or_upload(
                         &gpu.device,
                         &gpu.queue,
-                        &self.layout,
+                        &self.image_layout,
                         &self.globals,
                         pane.id,
                         image,
@@ -354,7 +337,7 @@ impl Painter {
     /// that still do not fit.
     fn build(
         &mut self,
-        queue: &wgpu::Queue,
+        gpu: &Gpu,
         header: Header<'_>,
         panes: &[PaneView<'_>],
         overlay: Option<Overlay<'_>>,
@@ -377,12 +360,18 @@ impl Painter {
                 slot,
             )
         };
-        let first = all(&mut |source| atlas.slot(queue, font, source));
-        first.unwrap_or_else(|_: AtlasFull| {
+        let had_color = atlas.has_color();
+        let (device, queue) = (&gpu.device, &gpu.queue);
+        let first = all(&mut |source| atlas.slot(device, queue, font, source));
+        let frame = first.unwrap_or_else(|_: AtlasFull| {
             atlas.clear();
-            all(&mut |source| Ok(atlas.slot(queue, font, source).unwrap_or(None)))
+            all(&mut |source| Ok(atlas.slot(device, queue, font, source).unwrap_or(None)))
                 .unwrap_or_default()
-        })
+        });
+        if atlas.has_color() != had_color {
+            self.bind_group = bind_group(device, &self.layout, &self.globals, atlas);
+        }
+        frame
     }
 }
 
@@ -420,7 +409,7 @@ fn frame_quads(
     slot: &mut dyn FnMut(Source<'_>) -> Result<Option<GlyphSlot>, AtlasFull>,
 ) -> Result<Frame, AtlasFull> {
     let grid = header.grid(layout);
-    let glyph = &mut |ch, face, wide| slot(Source::Glyph(ch, face, wide));
+    let glyph = &mut |source: Source<'_>| slot(source);
     let mut frame = Frame::default();
     for pane in panes {
         let at = grid.at(pane.col, pane.row);
@@ -464,8 +453,39 @@ fn frame_quads(
     Ok(frame)
 }
 
-/// The image pipeline: same bind group layout as the glyph pipeline
-/// (globals plus one texture), one instance per placement.
+/// The globals and `textures` textures after them.
+fn bind_group_layout(device: &wgpu::Device, textures: u32) -> wgpu::BindGroupLayout {
+    let globals = wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let texture = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let entries: Vec<_> = std::iter::once(globals)
+        .chain((1..=textures).map(texture))
+        .collect();
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("quad"),
+        entries: &entries,
+    })
+}
+
+/// The image pipeline: the globals plus one texture, one instance per
+/// placement.
 fn image_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -533,6 +553,10 @@ fn bind_group(
                 binding: 1,
                 resource: wgpu::BindingResource::TextureView(atlas.view()),
             },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(atlas.color_view()),
+            },
         ],
     })
 }
@@ -573,6 +597,7 @@ mod tests {
     fn slot(source: Source<'_>) -> Result<Option<GlyphSlot>, AtlasFull> {
         let uv = match source {
             Source::Glyph(ch, _, _) => [ch as u32, 0],
+            Source::Emoji(..) => return Ok(None),
             Source::Mask(_) => [0, 0],
         };
         Ok(Some(GlyphSlot {

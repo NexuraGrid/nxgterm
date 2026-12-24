@@ -60,7 +60,9 @@ pub const DEFAULT_CONFIG_TOML: &str = r##"# nxgterm configuration.
 # "Symbols Nerd Font Mono", "Symbols Nerd Font", any other Nerd Font,
 # "Noto Sans Symbols 2", "Noto Sans Symbols", "DejaVu Sans",
 # "Segoe UI Symbol", "Apple Symbols" and "Segoe UI Emoji" are tried.
-# Only monochrome outline glyphs are drawn (no color emoji).
+# Emoji are drawn in color with the first installed of the families here
+# with "emoji" in their name, "Noto Color Emoji", "Segoe UI Emoji",
+# "Apple Color Emoji", "Twemoji" and "Twitter Color Emoji".
 # fallback = ["Symbols Nerd Font Mono"]
 # Size in points at 100% display scale (clamped to 6-72).
 size = 14.0

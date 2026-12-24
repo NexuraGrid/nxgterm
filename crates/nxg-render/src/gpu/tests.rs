@@ -590,6 +590,30 @@ fn placeholder_images_match_the_cpu_renderer() {
     assert!(!blue(at(3, 1)) && !blue(at(5, 0)) && !blue(at(2, 2)));
 }
 
+#[test]
+fn color_emoji_match_the_cpu_renderer() {
+    let Ok(font) = Font::system(DEFAULT_PX) else {
+        return;
+    };
+    let face = crate::test_font::layered_font('🙂', [250, 120, 10, 200]);
+    let font = font.with_emoji(crate::emoji::EmojiFace::from_bytes(face));
+    let (cell, baseline) = (font.cell_size(), font.baseline() as u32);
+    let mut term = Terminal::new(TermSize::new(8, 2).unwrap());
+    term.advance("a🙂\x1b[2;44m🙂\x1b[m\r\n🙂\u{fe0e}b".as_bytes());
+    let Some((pixels, w)) = both(&term, &font) else {
+        return;
+    };
+    let at = |col: u32, row: u32| {
+        let y = 3 + row * cell.height + baseline - 3;
+        pixels[(y * w + 3 + col * cell.width) as usize]
+    };
+    let red = |color: u32| color >> 16;
+    // The middle of the first one, its faint twin and the one as text.
+    assert!(red(at(2, 0)) > 150 && red(at(2, 0)) > 2 * (at(2, 0) & 0xff));
+    assert!(red(at(4, 0)) < red(at(2, 0)));
+    assert_ne!(at(1, 1), at(2, 0));
+}
+
 /// Times a frame up to the end of the GPU work, offscreen. Run by hand:
 /// `cargo test --release -p nxg-render gpu_frame_times -- --ignored --nocapture`
 #[test]

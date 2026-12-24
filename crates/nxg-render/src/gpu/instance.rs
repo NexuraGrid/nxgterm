@@ -2,7 +2,7 @@
 
 use nxg_core::Terminal;
 
-use crate::font::Face;
+use super::atlas::Source;
 use crate::paint::{self, Layout, Look};
 use crate::palette::{Palette, Rgb};
 use crate::shape::{Mask, Shape};
@@ -11,6 +11,8 @@ use crate::shape::{Mask, Shape};
 pub const KIND_SOLID: u32 = 0;
 /// Instance kind: `color` blended by the atlas coverage at `uv`.
 pub const KIND_GLYPH: u32 = 1;
+/// Instance kind: the color atlas at `uv`, `color` being its opacity (0-255).
+pub const KIND_EMOJI: u32 = 2;
 
 /// One quad, laid out exactly as the vertex buffer expects (32 bytes).
 #[repr(C)]
@@ -22,9 +24,9 @@ pub struct Instance {
     pub size: [u32; 2],
     /// Top-left texel in the atlas (glyphs only).
     pub uv: [u32; 2],
-    /// 0RGB color.
+    /// 0RGB color, or an opacity (see [`KIND_EMOJI`]).
     pub color: Rgb,
-    /// [`KIND_SOLID`] or [`KIND_GLYPH`].
+    /// [`KIND_SOLID`], [`KIND_GLYPH`] or [`KIND_EMOJI`].
     pub kind: u32,
 }
 
@@ -61,8 +63,8 @@ pub struct Quads {
 /// pixel; the default background comes from the clear color instead (see
 /// [`background_quad`]).
 ///
-/// `glyph` returns the atlas slot for `(char, face, wide)`, `None` for glyphs
-/// without ink, or [`AtlasFull`].
+/// `glyph` returns the atlas slot of a glyph or emoji, `None` for those
+/// without ink (or color), or [`AtlasFull`].
 pub fn build<F>(
     term: &Terminal,
     palette: &Palette,
@@ -72,7 +74,7 @@ pub fn build<F>(
     glyph: F,
 ) -> Result<Quads, AtlasFull>
 where
-    F: FnMut(char, Face, bool) -> Result<Option<GlyphSlot>, AtlasFull>,
+    F: FnMut(Source<'_>) -> Result<Option<GlyphSlot>, AtlasFull>,
 {
     build_look(term, palette, layout, baseline, opaque, Look::ACTIVE, glyph)
 }
@@ -90,7 +92,7 @@ pub fn build_look<F>(
     glyph: F,
 ) -> Result<Quads, AtlasFull>
 where
-    F: FnMut(char, Face, bool) -> Result<Option<GlyphSlot>, AtlasFull>,
+    F: FnMut(Source<'_>) -> Result<Option<GlyphSlot>, AtlasFull>,
 {
     let mut glyph = glyph;
     let rows = term.size().rows();
@@ -164,17 +166,28 @@ where
             if blank {
                 continue;
             }
+            let at = |slot: GlyphSlot| Instance {
+                pos: [x + slot.xmin, y + baseline - slot.ymin - slot.height as i32],
+                size: [slot.width, slot.height],
+                uv: slot.uv,
+                color: fg,
+                kind: KIND_GLYPH,
+            };
+            if let Some(ch) = paint::emoji_char(c, wide)
+                && let Some(slot) = glyph(Source::Emoji(ch, wide))?
+            {
+                instances.push(Instance {
+                    color: u32::from(paint::emoji_opacity(c, look)),
+                    kind: KIND_EMOJI,
+                    ..at(slot)
+                });
+                continue;
+            }
             for ch in paint::glyph_chars(c) {
-                let Some(slot) = glyph(ch, c.flags.into(), wide)? else {
+                let Some(slot) = glyph(Source::Glyph(ch, c.flags.into(), wide))? else {
                     continue;
                 };
-                instances.push(Instance {
-                    pos: [x + slot.xmin, y + baseline - slot.ymin - slot.height as i32],
-                    size: [slot.width, slot.height],
-                    uv: slot.uv,
-                    color: fg,
-                    kind: KIND_GLYPH,
-                });
+                instances.push(at(slot));
             }
         }
     }
@@ -285,7 +298,10 @@ mod tests {
     }
 
     /// A 4x6 glyph sitting 1px right of the pen and 2px above the baseline.
-    fn slot(ch: char, face: Face, _wide: bool) -> Result<Option<GlyphSlot>, AtlasFull> {
+    fn slot(source: Source<'_>) -> Result<Option<GlyphSlot>, AtlasFull> {
+        let Source::Glyph(ch, face, _) = source else {
+            return Ok(None);
+        };
         Ok(Some(GlyphSlot {
             xmin: 1,
             ymin: 2,
@@ -451,6 +467,19 @@ mod tests {
     }
 
     #[test]
+    fn emoji_take_a_color_slot_or_else_a_glyph() {
+        let term = term(6, 1, "\x1b[?25l\x1b[2m🙂日".as_bytes());
+        let color = |source: Source<'_>| match source {
+            Source::Emoji('🙂', true) => slot(Source::Glyph('e', Default::default(), true)),
+            other => slot(other),
+        };
+        let quads = build(&term, &Palette::default(), FLUSH, BASELINE, false, color).unwrap();
+        let shown: Vec<_> = quads.instances.iter().map(|i| (i.kind, i.uv[0])).collect();
+        assert_eq!(shown, [(KIND_EMOJI, 'e' as u32), (KIND_GLYPH, '日' as u32)]);
+        assert_eq!(quads.instances[0].color, 128, "faint");
+    }
+
+    #[test]
     fn italic_uses_the_italic_face() {
         let term = term(3, 1, b"\x1b[?25l\x1b[3mI\x1b[1mB\x1b[23mb");
         let quads = build(&term, &Palette::default(), FLUSH, BASELINE, false, slot).unwrap();
@@ -515,7 +544,10 @@ mod tests {
             FLUSH,
             BASELINE,
             false,
-            |ch, _, _| {
+            |source| {
+                let Source::Glyph(ch, ..) = source else {
+                    return Ok(None);
+                };
                 asked.push(ch);
                 Ok(None)
             },
@@ -536,7 +568,10 @@ mod tests {
             FLUSH,
             BASELINE,
             false,
-            |ch, _, wide| {
+            |source| {
+                let Source::Glyph(ch, _, wide) = source else {
+                    return Ok(None);
+                };
                 asked.push((ch, wide));
                 Ok(None)
             },
@@ -562,14 +597,9 @@ mod tests {
     #[test]
     fn propagates_atlas_full() {
         let term = term(2, 1, b"ab");
-        let result = build(
-            &term,
-            &Palette::default(),
-            FLUSH,
-            BASELINE,
-            false,
-            |_, _, _| Err(AtlasFull),
-        );
+        let result = build(&term, &Palette::default(), FLUSH, BASELINE, false, |_| {
+            Err(AtlasFull)
+        });
         assert_eq!(result, Err(AtlasFull));
     }
 
