@@ -1,6 +1,6 @@
 pkgbase = nxgterm-bin
 	pkgdesc = Fast, configurable, cross-platform terminal emulator (prebuilt binary)
-	pkgver = 0.16.0
+	pkgver = 0.19.0
 	pkgrel = 1
 	url = https://github.com/NexuraGrid/nxgterm
 	arch = x86_64
@@ -20,9 +20,9 @@ pkgbase = nxgterm-bin
 	optdepends = libglvnd: GPU renderer (OpenGL ES)
 	provides = nxgterm
 	conflicts = nxgterm
-	source_x86_64 = https://github.com/NexuraGrid/nxgterm/releases/download/v0.16.0/nxgterm-0.16.0-x86_64-linux.tar.gz
-	sha256sums_x86_64 = 14317ae6c7b8f5ac66b529b6e850bab0fbc3e3b34b51ba4ff083a4a8919a42ed
-	source_aarch64 = https://github.com/NexuraGrid/nxgterm/releases/download/v0.16.0/nxgterm-0.16.0-aarch64-linux.tar.gz
-	sha256sums_aarch64 = 4059133abdd10443e296db80445d1af7cf120e59c384cbfbf7abfc9fa9328f86
+	source_x86_64 = https://github.com/NexuraGrid/nxgterm/releases/download/v0.19.0/nxgterm-0.19.0-x86_64-linux.tar.gz
+	sha256sums_x86_64 = 4352f46dce3eb60417060762d3246b6c8f7f98812ec97a951222ef86c55daa5a
+	source_aarch64 = https://github.com/NexuraGrid/nxgterm/releases/download/v0.19.0/nxgterm-0.19.0-aarch64-linux.tar.gz
+	sha256sums_aarch64 = 1cb1c6380d065995b8ed9d79fb768e44f863dd7f15989b6703f81e921090773e
 
 pkgname = nxgterm-bin

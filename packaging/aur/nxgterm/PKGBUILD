@@ -3,7 +3,7 @@
 # packaging/update-manifests.sh, then regenerate .SRCINFO.
 
 pkgname=nxgterm
-pkgver=0.16.0
+pkgver=0.19.0
 pkgrel=1
 pkgdesc="Fast, configurable, cross-platform terminal emulator"
 arch=('x86_64' 'aarch64')
@@ -23,7 +23,7 @@ optdepends=(
   'libglvnd: GPU renderer (OpenGL ES)'
 )
 source=("$url/releases/download/v$pkgver/nxgterm-$pkgver-source.tar.gz")
-sha256sums=('a0d3ce53c11f5af818cc5779fb008a910ca6c0db148de93f66be833a69f27a64')
+sha256sums=('ffcd749ed07307b128a7d999629e96ab2f83a5d262603acf9717406350bbbba6')
 
 prepare() {
   cd "$pkgname-$pkgver"
