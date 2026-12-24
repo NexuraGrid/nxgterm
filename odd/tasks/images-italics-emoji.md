@@ -21,9 +21,9 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 ## Tasks
 
 - T1 [S1] Unicode placeholders (inline) — done — Risk: none — commit: d3e8c78
-- T2 [S2] Italic faces and slant (inline) — done — Risk: none
-- T3 [S3] Color emoji (inline) — pending
-- T4 [S1, S2, S3] Specs, README, full checks — pending
+- T2 [S2] Italic faces and slant (inline) — done — Risk: none — commit: d895b33
+- T3 [S3] Color emoji (inline) — done — Risk: none
+- T4 [S1, S2, S3] Specs, README, full checks (inline) — done — Risk: none
 
 ## Log
 
@@ -31,3 +31,4 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 - L2 (evidence): PRs #90 and #91 merged into main (b2c824a, 8f5fe07).
 - L3 (finding): ngmux (364e918) drops APC strings and gives every combining mark a cell (`internal/vt10x/{str,width}.go`), so images inside ngmux also need changes in that repository. Not in the scope of this branch.
 - L4 (finding): Segoe UI Emoji of Windows 10 is COLR version 0: flat colored layers, drawable with fontdue and no new dependency.
+- L5 (evidence): emoji rendered by the CPU renderer with the real Segoe UI Emoji (COLR v0), Noto Color Emoji (CBDT) and Noto COLRv1 fonts, looked at by eye; sbix only with a synthetic font. GPU parity with a synthetic COLR font.

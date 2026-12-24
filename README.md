@@ -277,6 +277,7 @@ import = ["fonts.toml"]     # other files merged first; see Imports below
 family = "JetBrains Mono"   # or a list, e.g. ["JetBrainsMono Nerd Font", "Fira Code"]:
                             # the first installed one wins, else the system monospace font
 fallback = ["Symbols Nerd Font Mono"]  # for glyphs the family lacks, e.g. icons
+                            # and color emoji, if it has "emoji" in its name
 size = 14.0                 # points at 100% scale, clamped to 6-72
 builtin_box_drawing = true  # draw box/block/sextant/powerline chars to fill the cell
 
@@ -621,8 +622,9 @@ nxgterm shows inline images from programs such as Yazi, `kitten icat`,
 
 - Kitty graphics protocol: transmit, display, place, delete and query;
   PNG, RGB and RGBA data, sent directly (chunked, optionally zlib
-  compressed), from a file or from a temporary file. Unicode placeholders
-  (needed inside multiplexers) and animation are not supported yet.
+  compressed), from a file or from a temporary file. Images also
+  show through Unicode placeholders, for multiplexers that pass the image
+  data on to the terminal (ngmux does not yet). Animation is not supported.
   Anything printed in the terminal can name a file, so files must be PNG
   (raw pixels only from temporary files made for it), the reply is the same
   for every failure, and on Windows only paths on a drive are opened. Turn
