@@ -711,6 +711,7 @@ if [ -n "${NGMUX:-}" ] && ! typeset -f yazi >/dev/null; then
 	function yazi() { _nxgterm_yazi "$@"; }
 fi
 # Yazi: `y` changes to the directory Yazi was in when it exits.
+# It skips a `yazi` function or alias of yours, which may call `y` itself.
 function y() {
 	local tmp cwd; tmp="$(mktemp -t "yazi-cwd.XXXXXX")"
 	_nxgterm_yazi "$@" --cwd-file="$tmp"
@@ -748,6 +749,7 @@ if set -q NGMUX; and not functions -q yazi
 	end
 end
 # Yazi: `y` changes to the directory Yazi was in when it exits.
+# It skips a `yazi` function or alias of yours, which may call `y` itself.
 function y
 	set tmp (mktemp -t "yazi-cwd.XXXXXX")
 	_nxgterm_yazi $argv --cwd-file="$tmp"
