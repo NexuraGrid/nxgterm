@@ -44,13 +44,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: shellcheck
         if: runner.os == 'Linux'
-        run: shellcheck -s sh profile/install.sh && shellcheck packaging/update-manifests.sh
+        run: shellcheck -s sh profile/install.sh && shellcheck packaging/update-manifests.sh profile/test-shell-init.sh
       - name: install.sh dry run
         if: runner.os != 'Windows'
         run: |
           sh profile/install.sh --dry-run --yes
           sh profile/install.sh --dry-run --only yazi,bru --no-shell-init
           if sh profile/install.sh --only nope; then exit 1; fi
+      - name: shell startup block
+        if: runner.os != 'Windows'
+        run: profile/test-shell-init.sh
       - name: PSScriptAnalyzer
         if: runner.os == 'Windows'
         shell: pwsh
