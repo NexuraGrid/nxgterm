@@ -161,7 +161,8 @@ safe: installed tools are detected and skipped.
 
 The shell integration adds `zoxide init`, Yazi's `y` wrapper (changes
 directory when Yazi exits) and, on Linux and macOS, `~/.local/bin` on `PATH`
-and a `yazi` wrapper that makes its images show inside ngmux, to `~/.bashrc`, `~/.zshrc`,
+and a `yazi` wrapper that makes its images show
+[inside ngmux](#yazi-inside-ngmux), to `~/.bashrc`, `~/.zshrc`,
 `~/.config/fish/conf.d/nxgterm-profile.fish` and the PowerShell profiles,
 between `# >>> nxgterm profile >>>` and `# <<< nxgterm profile <<<` markers.
 
@@ -625,10 +626,8 @@ nxgterm shows inline images from programs such as Yazi, `kitten icat`,
   PNG, RGB and RGBA data, sent directly (chunked, optionally zlib
   compressed), from a file or from a temporary file. Images also
   show through Unicode placeholders, for multiplexers that pass the image
-  data on to the terminal, such as ngmux 0.12.0 or newer. In there,
-  Yazi does not recognize nxgterm yet: the [tools profile](#tools-profile)
-  takes care of it on Linux and macOS, or open it with
-  `TERM_PROGRAM=ghostty yazi`.
+  data on to the terminal, such as ngmux 0.12.0 or newer (see
+  [Yazi inside ngmux](#yazi-inside-ngmux)).
   Animation is not supported.
   Anything printed in the terminal can name a file, so files must be PNG
   (raw pixels only from temporary files made for it), the reply is the same
@@ -647,6 +646,30 @@ terminal queries itself, so programs such as Yazi fall back to text. A bare
 `nxgterm.exe` built with cargo uses the inbox ConPTY; copy both files next to
 it (see [`packaging/windows/conpty`](packaging/windows/conpty/README.md)).
 winpty (Windows Server 2016) does not pass images through either.
+
+### Yazi inside ngmux
+
+Yazi shows images in nxgterm with no setup. Inside ngmux it does not
+recognize the terminal yet, so on Linux and macOS the
+[tools profile](#tools-profile) adds a `yazi` wrapper that tells it to use
+Kitty graphics. nxgterm and ngmux update separately, so check each part:
+
+1. nxgterm 0.19.0 or newer: `nxgterm update`.
+2. ngmux 0.12.0 or newer: `ngmux update`. The old server keeps running until
+   `ngmux kill-server`, which **closes every session**: save your work first.
+3. The wrapper, in profiles newer than nxgterm 0.19.0. Updating nxgterm does
+   not touch your shell files: run the profile installer again with
+   `--only yazi` and open a new shell.
+
+With an older ngmux server Yazi runs as usual, without images: before each
+start the wrapper checks that the pane has a size in pixels, which servers
+report since 0.12.0. It reads that with `perl`; without `perl` there are no
+images either.
+
+Without the wrapper, run `TERM_PROGRAM=ghostty yazi`, only with a server
+0.12.0 or newer: older ones garble Yazi's whole screen. To remove the wrapper,
+run the installer with `--uninstall-shell-init`, which removes the rest of the
+nxgterm block too.
 
 ## Roadmap
 
