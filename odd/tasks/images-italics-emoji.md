@@ -22,8 +22,8 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 
 - T1 [S1] Unicode placeholders (inline) — done — Risk: none — commit: d3e8c78
 - T2 [S2] Italic faces and slant (inline) — done — Risk: none — commit: d895b33
-- T3 [S3] Color emoji (inline) — done — Risk: none
-- T4 [S1, S2, S3] Specs, README, full checks (inline) — done — Risk: none
+- T3 [S3] Color emoji (inline) — done — Risk: none — commit: 5cfd2a9
+- T4 [S1, S2, S3] Specs, README, full checks (inline) — done — Risk: none — commit: 96cb468
 
 ## Log
 
@@ -32,3 +32,6 @@ Checks: `cargo test --workspace`, `cargo clippy --workspace --all-targets`, `car
 - L3 (finding): ngmux (364e918) drops APC strings and gives every combining mark a cell (`internal/vt10x/{str,width}.go`), so images inside ngmux also need changes in that repository. Not in the scope of this branch.
 - L4 (finding): Segoe UI Emoji of Windows 10 is COLR version 0: flat colored layers, drawable with fontdue and no new dependency.
 - L5 (evidence): emoji rendered by the CPU renderer with the real Segoe UI Emoji (COLR v0), Noto Color Emoji (CBDT) and Noto COLRv1 fonts, looked at by eye; sbix only with a synthetic font. GPU parity with a synthetic COLR font.
+- L6 (evidence, 2026-12-23): fmt, clippy and the whole workspace suite pass on Linux. Native review assess of the branch: medium, `under_budget`, no review due.
+- L7 (finding, already on main): `rust-toolchain.toml` overrides the toolchain of the "MSRV (1.87)" CI job, so it checks stable; main already uses `let` chains, stable since 1.88.
+- L8 (next): the user decides on push and pull requests (over 400 lines: ask for the chain strategy), the version, and the changes in ngmux.
