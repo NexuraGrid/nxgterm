@@ -19,5 +19,9 @@ wgpu.workspace = true
 [dev-dependencies]
 png.workspace = true
 
+[[bench]]
+name = "frame"
+harness = false
+
 [lints]
 workspace = true

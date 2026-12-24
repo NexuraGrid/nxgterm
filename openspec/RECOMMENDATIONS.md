@@ -192,6 +192,12 @@ Validate with Yazi inside ngmux and `kitten icat --unicode-placeholder`.
 
 ### 12. Performance: benchmark, damage tracking, frame pacing
 
+**Status: Partial** (2026-12-23). Benchmarks with recorded results
+(`benches/README.md`), full-screen scrolling without copying the grid, and
+partial redraw in the CPU renderer. Output is already parsed on a budget
+between frames. Still open: GPU instance reuse (14 ms per 4K frame) and
+search over very long histories.
+
 **Why.** Every output chunk requests a redraw and both renderers rebuild the
 whole frame; the CPU renderer repaints every pixel. Fine for now, unknown
 under `cat large.log` or 4K windows.

@@ -687,3 +687,6 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 cargo fmt --all
 ```
+
+[benches/README.md](benches/README.md) tells how to measure performance, with
+past results.

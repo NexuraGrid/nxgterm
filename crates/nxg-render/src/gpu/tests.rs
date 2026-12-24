@@ -542,3 +542,66 @@ fn two_panes_with_images_match_the_cpu_renderer_and_keep_their_textures() {
         assert_eq!(at(3 + 13 * cell.width, y + 1), background, "right padding");
     }
 }
+
+/// Times a frame up to the end of the GPU work, offscreen. Run by hand:
+/// `cargo test --release -p nxg-render gpu_frame_times -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a check"]
+fn gpu_frame_times() {
+    let (Some(gpu), Ok(font)) = (headless_gpu(), Font::system(DEFAULT_PX)) else {
+        return;
+    };
+    eprintln!("{}", gpu.describe());
+    let style = Style {
+        font,
+        palette: Palette::default(),
+        padding: 4,
+        background_opacity: 1.0,
+    };
+    for (w, h) in [(1920, 1080), (3840, 2160)] {
+        let size = style.layout().grid_size(w, h);
+        let mut term = Terminal::new(size);
+        for n in 0..usize::from(size.cols()) * usize::from(size.rows()) / 8 - 1 {
+            term.advance(format!("\x1b[3{}mword{:03} ", n % 8, n % 1000).as_bytes());
+        }
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("bench"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut painter = Painter::new(&gpu, FORMAT, style.clone());
+        let mut cpu = Vec::new();
+        let mut total = Vec::new();
+        for run in 0..110 {
+            let start = std::time::Instant::now();
+            let panes = [PaneView::single(&term)];
+            painter.render(&gpu, &view, w, h, Header::default(), &panes, None, &[]);
+            let submitted = start.elapsed();
+            gpu.device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("the GPU finishes");
+            if run >= 10 {
+                cpu.push(submitted);
+                total.push(start.elapsed());
+            }
+        }
+        for (what, mut times) in [("until submitted", cpu), ("until drawn", total)] {
+            times.sort_unstable();
+            let (median, p95) = (times[times.len() / 2], times[times.len() * 95 / 100]);
+            eprintln!(
+                "{w}x{h} {what}: median {median:?}, min {:?}, p95 {p95:?}",
+                times[0]
+            );
+        }
+    }
+}

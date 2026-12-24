@@ -14,6 +14,7 @@
 
 pub mod builtin;
 pub mod cpu_window;
+pub mod damage;
 pub mod font;
 pub mod frame;
 pub mod gpu;
