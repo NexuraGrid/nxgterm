@@ -186,7 +186,7 @@ OSC 8 hyperlinks (and plain URLs) open with Ctrl+click since
 
 ### 11. Kitty unicode placeholders
 
-**Status: Done.** nxgterm draws them since 0.19, and ngmux passes them on since NexuraGrid/ng_mux#42 (after its 0.11.0). Checked with Yazi inside ngmux; `kitten icat` was not tried. Yazi does not recognize nxgterm yet and needs `TERM_PROGRAM=ghostty`.
+**Status: Done.** nxgterm draws them since 0.19, and ngmux passes them on since NexuraGrid/ng_mux#42 (0.12.0). Checked with Yazi inside ngmux; `kitten icat` was not tried. Yazi does not recognize nxgterm yet and needs `TERM_PROGRAM=ghostty`.
 
 **Why.** `U=1` placements are stored but not displayed, so images do not work
 inside ngmux or tmux, which is the main workflow.

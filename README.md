@@ -624,7 +624,7 @@ nxgterm shows inline images from programs such as Yazi, `kitten icat`,
   PNG, RGB and RGBA data, sent directly (chunked, optionally zlib
   compressed), from a file or from a temporary file. Images also
   show through Unicode placeholders, for multiplexers that pass the image
-  data on to the terminal, such as ngmux newer than 0.11.0. In there, open
+  data on to the terminal, such as ngmux 0.12.0 or newer. In there, open
   Yazi with `TERM_PROGRAM=ghostty yazi`: it does not know nxgterm yet.
   Animation is not supported.
   Anything printed in the terminal can name a file, so files must be PNG
@@ -680,6 +680,9 @@ winpty (Windows Server 2016) does not pass images through either.
 23. 0.14.0: underline styles, strikethrough, dim; cursor shapes; focus events; OSC 10/11/12 color queries and OSC 7 directory ✅
 24. 0.15.0: a warning for `[shell] args` set without `[shell] program` ✅
 25. 0.16.0: a hint showing `[shell] program` split into `program` and `args` when a program written with its arguments cannot start ✅
+26. 0.17.0: search in the history, clickable links, safer image files (released in 0.19.0) ✅
+27. 0.18.0: faster scrolling and partial repaint on the CPU renderer (released in 0.19.0) ✅
+28. 0.19.0: images inside ngmux, italic text, color emoji ✅
 
 Planned work is tracked in
 [`openspec/RECOMMENDATIONS.md`](openspec/RECOMMENDATIONS.md).

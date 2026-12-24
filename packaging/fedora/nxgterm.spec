@@ -7,7 +7,7 @@
 %global debug_package %{nil}
 
 Name:           nxgterm
-Version:        0.16.0
+Version:        0.19.0
 Release:        1%{?dist}
 Summary:        Fast, configurable, cross-platform terminal emulator
 
@@ -79,6 +79,13 @@ cargo test --release --locked --workspace
 %{_datadir}/%{name}/
 
 %changelog
+* Wed Dec 23 2026 NexuraGrid <https://github.com/NexuraGrid> - 0.19.0-1
+- Show images through Unicode placeholders, as inside ngmux 0.12.0
+- Draw italic text and color emoji
+- Search in the history and open links with Ctrl+click
+- Limit which files terminal output can load as images
+- Faster scrolling and partial repaint on the CPU renderer
+
 * Sat Oct 24 2026 NexuraGrid <https://github.com/NexuraGrid> - 0.16.0-1
 - Show [shell] program split into program and args when it cannot start
 
