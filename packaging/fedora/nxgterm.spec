@@ -7,7 +7,7 @@
 %global debug_package %{nil}
 
 Name:           nxgterm
-Version:        0.19.1
+Version:        0.19.2
 Release:        1%{?dist}
 Summary:        Fast, configurable, cross-platform terminal emulator
 
@@ -79,6 +79,9 @@ cargo test --release --locked --workspace
 %{_datadir}/%{name}/
 
 %changelog
+* Thu Dec 24 2026 NexuraGrid <https://github.com/NexuraGrid> - 0.19.2-1
+- Command line output from WSL keeps its lines aligned on Windows
+
 * Thu Dec 24 2026 NexuraGrid <https://github.com/NexuraGrid> - 0.19.1-1
 - The tools profile makes Yazi show images inside ngmux
 
