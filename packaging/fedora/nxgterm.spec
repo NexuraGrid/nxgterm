@@ -7,7 +7,7 @@
 %global debug_package %{nil}
 
 Name:           nxgterm
-Version:        0.19.0
+Version:        0.19.1
 Release:        1%{?dist}
 Summary:        Fast, configurable, cross-platform terminal emulator
 
@@ -79,6 +79,9 @@ cargo test --release --locked --workspace
 %{_datadir}/%{name}/
 
 %changelog
+* Thu Dec 24 2026 NexuraGrid <https://github.com/NexuraGrid> - 0.19.1-1
+- The tools profile makes Yazi show images inside ngmux
+
 * Wed Dec 23 2026 NexuraGrid <https://github.com/NexuraGrid> - 0.19.0-1
 - Show images through Unicode placeholders, as inside ngmux 0.12.0
 - Draw italic text and color emoji

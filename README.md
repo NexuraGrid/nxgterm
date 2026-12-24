@@ -657,7 +657,7 @@ Kitty graphics. nxgterm and ngmux update separately, so check each part:
 1. nxgterm 0.19.0 or newer: `nxgterm update`.
 2. ngmux 0.12.0 or newer: `ngmux update`. The old server keeps running until
    `ngmux kill-server`, which **closes every session**: save your work first.
-3. The wrapper, in profiles newer than nxgterm 0.19.0. Updating nxgterm does
+3. The wrapper, in the profile of nxgterm 0.19.1 or newer. Updating nxgterm does
    not touch your shell files: run the profile installer again with
    `--only yazi` and open a new shell.
 
@@ -709,6 +709,7 @@ nxgterm block too.
 26. 0.17.0: search in the history, clickable links, safer image files (released in 0.19.0) ✅
 27. 0.18.0: faster scrolling and partial repaint on the CPU renderer (released in 0.19.0) ✅
 28. 0.19.0: images inside ngmux, italic text, color emoji ✅
+29. 0.19.1: the tools profile makes Yazi show images inside ngmux ✅
 
 Planned work is tracked in
 [`openspec/RECOMMENDATIONS.md`](openspec/RECOMMENDATIONS.md).
