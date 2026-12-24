@@ -4,6 +4,10 @@
 // a console window; see `attach_parent_console` for CLI output.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// First: on Windows its macros replace `println!` and friends below.
+#[cfg_attr(windows, macro_use)]
+mod console;
+
 mod app;
 mod appearance;
 mod bindings;
