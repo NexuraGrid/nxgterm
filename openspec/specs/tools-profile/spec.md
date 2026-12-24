@@ -179,6 +179,16 @@ MUST be replaced in place; content outside it MUST be preserved, as must
 file permissions and symlinks. Uninstall MUST remove only the block (and the
 fish file when it becomes empty).
 
+#### Scenario: Yazi in a current ngmux
+- GIVEN nxgterm, and a pane of an ngmux 0.12.0 server
+- WHEN the user runs `yazi`
+- THEN Yazi runs with `TERM_PROGRAM=ghostty`
+
+#### Scenario: Yazi in an old ngmux server
+- GIVEN a pane without a size in pixels, or no `perl` to read it
+- WHEN the user runs `yazi`
+- THEN Yazi runs with the environment unchanged
+
 #### Scenario: Uninstall keeps user content
 - GIVEN a `.bashrc` with user lines and the managed block
 - WHEN `install.sh --uninstall-shell-init` runs
